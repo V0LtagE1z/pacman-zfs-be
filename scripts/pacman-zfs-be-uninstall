@@ -29,12 +29,14 @@ Nunca remove:
   - snapshots, datasets ou Boot Environments ZFS
   - backups criados durante a instalação
 
+--dry-run mostra o que seria removido/restaurado sem alterar arquivos.
 --root DIR permite testar a desinstalação em uma árvore isolada.
 HELP
 }
 
 while (($#)); do
     case "$1" in
+        --dry-run) DRY_RUN=1 ;;
         --root)
             (($# >= 2)) || die "--root exige um diretório."
             DEST_ROOT="$2"
