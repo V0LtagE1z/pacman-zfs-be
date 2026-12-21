@@ -508,11 +508,11 @@ mv -f -- "$TEMPORARY_MANIFEST" "$MANIFEST"
 TEMPORARY_MANIFEST=""
 MANIFEST_COMMITTED=1
 
-if (( ENABLE_TIMERS )); then
+if (( ! STAGING )); then
     systemctl daemon-reload
-    systemctl enable --now zfs-snapshot-weekly.timer zfs-snapshot-monthly.timer
-else
-    systemctl daemon-reload
+    if (( ENABLE_TIMERS )); then
+        systemctl enable --now zfs-snapshot-weekly.timer zfs-snapshot-monthly.timer
+    fi
 fi
 
 log "Instalação concluída."
