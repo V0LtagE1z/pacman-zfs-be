@@ -94,6 +94,16 @@ installations do not create duplicate backups. The installer records the
 checksums of its managed files under
 `/var/lib/pacman-zfs-be/installer/`.
 
+Before changing destinations, the installer saves their prior contents in a
+temporary rollback directory and records each path in a write-ahead journal.
+Ordinary command failures, `SIGINT`, and `SIGTERM` before the final manifest
+commit trigger a rollback. A power loss or `SIGKILL` cannot run that trap: a
+leftover `rollback.*` directory is therefore treated as an interrupted
+installation, and both installer and uninstaller refuse to proceed. Inspect
+its `touched.list`; for each listed path, restore the matching copy from the
+rollback directory when present, or remove the target when no prior copy
+exists. Keep any associated backup directory until recovery is verified.
+
 Systemd units are installed but are not enabled automatically. To enable the
 weekly and monthly timers immediately, run the installer with
 `--enable-timers`, or enable them yourself after installation:
