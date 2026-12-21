@@ -46,7 +46,7 @@ CachyOS installation.
 The configuration controls:
 
 - `ROOT_PARENT`: parent dataset containing root Boot Environments.
-- `BE_STATE_DIR` and `REPORT_BASE`: runtime state and audit storage paths.
+- `BE_STATE_DIR` and `REPORT_BASE`: dedicated runtime-state and audit-storage directories. They must not overlap or point directly to shared system directories such as `/var/lib` or `/var/log`; existing path components must not be symlinks or group/other-writable directories.
 - `KEEP_BES`, `KEEP_POST`, `KEEP_WEEKLY`, and `KEEP_MONTHLY`: retention limits.
 - `ZBM_INTEGRATION`: when true, marks automatic clones with the supported
   `org.zfsbootmenu:active=on` property to keep them eligible for the ZFSBootMenu list.
@@ -55,7 +55,10 @@ The configuration controls:
 
 The configuration is sourced as Bash by privileged scripts. It must be a
 regular file owned by root (when running as root) and not writable by group or
-other users. Treat it as trusted administrator-controlled code.
+other users. Treat it as trusted administrator-controlled code. Storage paths are validated separately: use dedicated, non-overlapping
+directories (the defaults are `/var/lib/pacman-zfs-be` and
+`/var/log/zfs-pacman`), not their shared parents. Symlinked, untrusted-owner,
+or group/other-writable path components are rejected.
 
 ### ZFSBootMenu and writable recovery environments
 
