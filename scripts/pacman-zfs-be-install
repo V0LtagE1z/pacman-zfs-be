@@ -63,6 +63,11 @@ if (( STAGING )) && [[ "$DEST_ROOT" == "/" ]]; then
     die "--root não pode apontar para a raiz real do sistema."
 fi
 
+# Keep root-relative paths canonical (e.g. /etc, never //etc).
+if [[ "$DEST_ROOT" == "/" ]]; then
+    DEST_ROOT=""
+fi
+
 if (( ENABLE_TIMERS && STAGING )); then
     die "--enable-timers não pode ser usado com --root."
 fi
