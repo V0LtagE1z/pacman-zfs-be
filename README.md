@@ -129,8 +129,12 @@ The installer places a standalone uninstaller at
 `/usr/local/sbin/pacman-zfs-be-uninstall`:
 
 ```bash
+sudo /usr/local/sbin/pacman-zfs-be-uninstall --dry-run
 sudo /usr/local/sbin/pacman-zfs-be-uninstall
 ```
+
+Use `--dry-run` first to preview which files would be removed, which previous
+files would be restored, and which locally modified files would be preserved.
 
 The uninstaller removes a managed file only when its checksum still matches
 the installed manifest. Locally modified files are preserved. Files that
