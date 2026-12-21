@@ -13,6 +13,16 @@ fail() {
     exit 1
 }
 
+: > "$tmp/defaults.conf"
+chmod 0600 "$tmp/defaults.conf"
+pacman_zfs_be_load_config "$tmp/defaults.conf" || fail "default configuration rejected"
+[[ "$ROOT_PARENT" == "zroot/ROOT" ]] || fail "default ROOT_PARENT is incorrect"
+[[ "$BE_STATE_DIR" == "/var/lib/pacman-zfs-be" ]] || fail "default BE_STATE_DIR is incorrect"
+[[ "$REPORT_BASE" == "/var/log/zfs-pacman" ]] || fail "default REPORT_BASE is incorrect"
+[[ "$KEEP_BES" == 10 && "$KEEP_POST" == 10 ]] || fail "default BE retention is incorrect"
+[[ "$KEEP_WEEKLY" == 1 && "$KEEP_MONTHLY" == 1 ]] || fail "default periodic retention is incorrect"
+[[ "$ZBM_INTEGRATION" == true ]] || fail "default ZBM_INTEGRATION is incorrect"
+
 cat > "$tmp/valid.conf" <<'EOF'
 ROOT_PARENT="tank/ROOT"
 BE_STATE_DIR="/var/lib/custom-zfs-be"
@@ -34,6 +44,17 @@ pacman_zfs_be_load_config "$tmp/valid.conf" || fail "valid configuration rejecte
 [[ "$KEEP_WEEKLY" == 2 && "$KEEP_MONTHLY" == 3 ]] || fail "periodic retention overrides not loaded"
 [[ "$ZBM_INTEGRATION" == false ]] || fail "ZBM toggle not loaded"
 [[ "$PACMAN_BIN" == "/opt/pacman/bin/pacman" ]] || fail "PACMAN_BIN override not loaded"
+
+ln -s "$tmp/valid.conf" "$tmp/symlink.conf"
+if pacman_zfs_be_load_config "$tmp/symlink.conf" >/dev/null 2>&1; then
+    fail "symbolic-link configuration was accepted"
+fi
+
+chmod 0664 "$tmp/valid.conf"
+if pacman_zfs_be_load_config "$tmp/valid.conf" >/dev/null 2>&1; then
+    fail "group-writable configuration was accepted"
+fi
+chmod 0600 "$tmp/valid.conf"
 
 cat > "$tmp/invalid-dataset.conf" <<'EOF'
 ROOT_PARENT="../unsafe"
@@ -68,4 +89,4 @@ if pacman_zfs_be_load_config "$tmp/invalid-path.conf" >/dev/null 2>&1; then
 fi
 
 printf 'PASS configuration defaults and overrides\n'
-printf 'PASS invalid dataset, count, toggle, and path rejection\n'
+printf 'PASS symlink, permissions, dataset, count, toggle, and path rejection\n'
