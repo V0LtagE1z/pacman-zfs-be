@@ -170,6 +170,22 @@ These are documented observations, not promises of portability. Test on a dispos
 
 Both timers use `Persistent=true`.
 
+## Teste de integração ZFS real (opt-in)
+
+O alvo `make check` usa respostas simuladas para testar a lógica sem operações ZFS reais. Para exercitar snapshots, clones, propriedades, relatórios e retenção contra um pool temporário, execute manualmente:
+
+```bash
+sudo make integration-zfs
+```
+
+Esse teste exige root, ZFS carregado e `fallocate`. Ele pré-aloca um arquivo de 1 GiB em `/var/tmp` e cria um pool temporário chamado `pzbe_itest_<PID>` usando esse arquivo como vdev. Não usa discos ou pools existentes, não monta o dataset de teste em `/` e não está incluído em `make check`.
+
+O teste substitui `findmnt` apenas no ambiente dos processos de teste para que os scripts identifiquem o dataset descartável como raiz ativa. As operações `zfs` e `zpool` são reais. O teste verifica a propriedade `org.zfsbootmenu:active=on`, mas **não** inicializa o computador pelo clone nem valida a interface de boot do ZFSBootMenu.
+
+Ao terminar normalmente, o script confere o GUID do pool criado, destrói somente esse pool e remove o diretório temporário. Se houver interrupção por `SIGKILL` ou falta de energia, o trap de limpeza não poderá executar: nesse caso, inspecione `zpool list`, `zpool status` e o caminho do vdev antes de qualquer limpeza manual. Nunca remova o arquivo vdev enquanto o pool estiver importado.
+
+Um vdev baseado em arquivo é apropriado para experimentos isolados, não para armazenamento de produção; consulte a [documentação do OpenZFS sobre criação de pools](https://openzfs.github.io/openzfs-docs/man/8/zpool-create.8.html).
+
 ## Repository status / next engineering steps
 
 - [x] Recover the five active scripts.

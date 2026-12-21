@@ -1,4 +1,4 @@
-.PHONY: check syntax config-test retention-test periodic-dry-run-test be-retention-dry-run-test installer-test shellcheck
+.PHONY: check syntax config-test retention-test periodic-dry-run-test be-retention-dry-run-test installer-test shellcheck integration-zfs
 
 check: syntax config-test retention-test periodic-dry-run-test be-retention-dry-run-test installer-test
 
@@ -23,3 +23,6 @@ installer-test:
 shellcheck:
 	@command -v shellcheck >/dev/null 2>&1 || { echo "shellcheck is not installed" >&2; exit 127; }
 	@shellcheck -x scripts/* lib/*.sh tests/*.sh
+
+integration-zfs:
+	@./tests/integration-zfs.sh --confirm-file-vdev

@@ -110,3 +110,22 @@ and must not be confused with a real host preflight.
 3. The periodic snapshot and BE retention scripts can use
    `PACMAN_ZFS_BE_TEST_MODE=1` only for unprivileged `--dry-run` execution in
    tests. The flag never permits an unprivileged `--apply` operation.
+
+## Real ZFS integration test
+
+`make integration-zfs` is an opt-in, root-only test and is intentionally
+excluded from the default `make check` target. It creates a preallocated
+1 GiB regular-file vdev under `/var/tmp`, builds a uniquely named temporary
+pool, and exercises transaction, package-report, periodic-snapshot, and
+retention paths with real ZFS commands.
+
+A test-local `findmnt` shim reports the disposable root dataset to the
+scripts. No test dataset is mounted over the host root, and no existing pool
+or physical disk is passed to `zpool create`. The script records the created
+pool GUID and only destroys the pool when that GUID still matches. The file
+vdev and temporary directory are preserved if cleanup cannot establish that
+it is safe.
+
+This validates ZFS object operations and metadata, not an actual boot into a
+clone or the ZFSBootMenu user interface. A separate disposable-system boot
+test remains necessary before a release.
