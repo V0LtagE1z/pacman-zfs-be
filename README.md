@@ -1,12 +1,12 @@
 # pacman-zfs-be
 
-**Recovered source baseline — not yet an installable release.**
+**Work in progress — installer and uninstaller are implemented on the development branch; no release has been tagged.**
 
-A set of Bash utilities and ALPM hooks for ZFS Boot Environment snapshots around Pacman transactions, package-change auditing, retention, and periodic snapshots.
+A set of Bash utilities, ALPM hooks, and systemd timers for ZFS Boot Environment snapshots around Pacman transactions, package-change auditing, retention, and periodic snapshots.
 
-The files in this repository were recovered from a working CachyOS installation. This first baseline intentionally preserves the existing implementation rather than silently refactoring it. It is a starting point for review, testing, configuration work, and packaging.
+The scripts were recovered from a working CachyOS installation and then refactored around a shared, validated configuration. The current branch includes a staging-capable installer, conservative uninstaller, mocked tests, and CI configuration. It is still awaiting testing on a disposable system with a real ZFS pool before being treated as a release.
 
-> **Warning:** Do not run an installer from this repository yet. No installer is included in this baseline. The default configuration preserves machine-specific values such as `ROOT_PARENT="zroot/ROOT"`; adjust the configuration before using another layout.
+> **Caution:** Do not deploy this on a system whose data you cannot risk. Start with `--dry-run`, then validate the complete workflow on a disposable ZFS system. The example configuration retains `ROOT_PARENT="zroot/ROOT"`; other layouts must be configured explicitly.
 
 ## Components
 
@@ -17,6 +17,8 @@ The files in this repository were recovered from a working CachyOS installation.
 | `scripts/zfs-be-retention` | Removes old automatically-created BEs and post-transaction snapshots, with dry-run and apply modes. |
 | `scripts/zfs-periodic-snapshot` | Creates weekly/monthly snapshots and prunes older matching snapshots. |
 | `scripts/zfs-audit` | Lists and displays transaction records, checks integrity, and reports whether associated ZFS objects still exist. |
+| `scripts/pacman-zfs-be-install` | Performs host preflight and installs scripts, hooks, and systemd units with backups and a managed-file manifest. |
+| `scripts/pacman-zfs-be-uninstall` | Removes unchanged managed files, restores previous files, and preserves runtime data. |
 | `lib/common.sh` | Loads and validates shared configuration for all scripts. |
 | `config/` | Example system configuration. |
 | `hooks/` | ALPM hooks for pre/post transaction actions and retention. |
