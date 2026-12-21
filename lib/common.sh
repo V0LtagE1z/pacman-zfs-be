@@ -10,9 +10,75 @@ pacman_zfs_be_config_error() {
 
 pacman_zfs_be_valid_absolute_path() {
     local value="${1:-}"
-    [[ "$value" == /* && "$value" != "/" && "$value" != *$'\n'* ]] || return 1
+    [[ "$value" == /* && "$value" != "/" && "$value" != */ &&
+       "$value" != *"//"* && "$value" != *$'\n'* ]] || return 1
     [[ "$value" != *"/../"* && "$value" != */.. &&
        "$value" != *"/./"* && "$value" != */. ]]
+}
+
+# These locations are shared system directories, not private storage roots.
+# Point the configuration at a dedicated child directory instead.
+pacman_zfs_be_validate_storage_path() {
+    local path="$1"
+    local label="$2"
+    local current="/" component owner mode expected_owner
+    local -a components=()
+    local -a protected_paths=(
+        / /bin /boot /dev /etc /home /lib /lib64 /media /mnt /opt /proc
+        /root /run /sbin /srv /sys /tmp /usr /usr/bin /usr/lib
+        /usr/local /usr/local/bin /usr/local/lib /usr/local/libexec
+        /usr/local/sbin /usr/local/share /usr/sbin /usr/share
+        /var /var/cache /var/lib /var/log /var/spool /var/tmp
+    )
+
+    local protected
+    for protected in "${protected_paths[@]}"; do
+        [[ "$path" != "$protected" ]] || {
+            pacman_zfs_be_config_error "$label aponta para um diretório compartilhado do sistema: $path. Use um subdiretório dedicado."
+            return 1
+        }
+    done
+
+    expected_owner=0
+    (( EUID == 0 )) || expected_owner="$EUID"
+
+    IFS='/' read -r -a components <<< "${path#/}"
+    for component in "${components[@]}"; do
+        [[ -n "$component" ]] || continue
+        current="${current%/}/$component"
+
+        [[ ! -L "$current" ]] || {
+            pacman_zfs_be_config_error "$label atravessa um link simbólico: $current"
+            return 1
+        }
+        [[ -e "$current" ]] || continue
+        [[ -d "$current" && -x "$current" ]] || {
+            pacman_zfs_be_config_error "$label contém um componente que não é diretório acessível: $current"
+            return 1
+        }
+
+        owner="$(/usr/bin/stat -c '%u' -- "$current")" || {
+            pacman_zfs_be_config_error "Não foi possível consultar o proprietário de $current."
+            return 1
+        }
+        if [[ "$owner" != "0" && "$owner" != "$expected_owner" ]]; then
+            pacman_zfs_be_config_error "$label contém diretório pertencente a outro usuário: $current"
+            return 1
+        fi
+
+        mode="$(/usr/bin/stat -c '%a' -- "$current")" || {
+            pacman_zfs_be_config_error "Não foi possível consultar as permissões de $current."
+            return 1
+        }
+        if (( (8#$mode & 0022) != 0 )); then
+            if [[ "$current" == "/tmp" || "$current" == "/var/tmp" ]] &&
+               [[ "$owner" == "0" ]] && (( (8#$mode & 01000) != 0 )); then
+                continue
+            fi
+            pacman_zfs_be_config_error "$label atravessa diretório gravável por grupo/outros: $current"
+            return 1
+        fi
+    done
 }
 
 pacman_zfs_be_validate_count() {
