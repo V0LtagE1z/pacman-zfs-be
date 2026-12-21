@@ -53,12 +53,50 @@ The original values for `ROOT_PARENT`, state locations, retention limits, and
 ZFSBootMenu integration remain the defaults. Centralization does not yet make
 the scripts fully portable without machine-specific testing.
 
+## Installer and uninstall safety
+
+The source-tree installer copies the shared library, runtime scripts, ALPM hooks,
+systemd units, standalone uninstaller, and example configuration reference to
+their fixed system destinations. These destinations match the absolute paths
+embedded in the hook and unit files.
+
+For a real installation it loads and validates the active administrator
+configuration before writing files. It checks that the ZFS root parent exists,
+that the active root dataset is a direct child with `mountpoint=/` and
+`canmount=noauto`, and that configured Pacman executables and required
+system commands are available. It does not create or destroy snapshots during
+installation. ZFSBootMenu integration is controlled by `ZBM_INTEGRATION`;
+when enabled, the installer reports the expected user-property convention for
+the administrator to confirm against the installed ZFSBootMenu build.
+
+Files at managed destinations are backed up before replacement unless their
+checksums and ownership/mode prove that they are unchanged files from a prior
+installer run. The manifest at
+`/var/lib/pacman-zfs-be/installer/managed-files.sha256` records the exact
+installed file contents. Backups are stored below
+`/var/backups/pacman-zfs-be/<timestamp>/`.
+
+The active `/etc/pacman-zfs-be.conf` is created only when absent and is never
+part of the managed-file manifest. The installer also records the pre-install
+enabled/active state of the two systemd timers so the uninstaller can restore
+that state.
+
+The standalone uninstaller removes only files whose checksums still match the
+manifest. It restores the newest backup for a replaced pre-existing file. A
+locally modified file is left in place. Configuration, state markers, package
+manifests, transaction reports, logs, ZFS snapshots, datasets, Boot
+Environments, and backups are intentionally outside the uninstall scope.
+
+The `--root DIR` mode stages installation or tests uninstallation in an
+isolated filesystem tree. It deliberately skips host ZFS and systemd checks
+and must not be confused with a real host preflight.
+
 ## Configuration-related review items
 
-1. The installer must place the shared library at
+1. The installer places the shared library at
    `/usr/local/libexec/pacman-zfs-be-common.sh` and install the example
    configuration without overwriting an administrator's existing file.
-2. The reporter and audit executable paths must agree with the installer's
+2. The reporter and audit executable paths are fixed to the installer's
    destination layout.
 3. The periodic snapshot and BE retention scripts can use
    `PACMAN_ZFS_BE_TEST_MODE=1` only for unprivileged `--dry-run` execution in
