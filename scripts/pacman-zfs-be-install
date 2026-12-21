@@ -430,15 +430,15 @@ chmod 0700 "$ROLLBACK_DIR"
 for i in "${!TARGETS[@]}"; do
     relative="${TARGETS[$i]}"
     destination="$DEST_ROOT/$relative"
-    ROLLBACK_TOUCHED[$i]=0
+    ROLLBACK_TOUCHED[i]=0
     if [[ -e "$destination" || -L "$destination" ]]; then
-        ROLLBACK_EXISTED[$i]=1
+        ROLLBACK_EXISTED[i]=1
         rollback_path="$ROLLBACK_DIR/$relative"
         install -d -m 0700 -- "$(dirname -- "$rollback_path")"
         cp -a -- "$destination" "$rollback_path"
         sync -f "$rollback_path"
     else
-        ROLLBACK_EXISTED[$i]=0
+        ROLLBACK_EXISTED[i]=0
     fi
 done
 
@@ -481,7 +481,7 @@ for i in "${!SOURCES[@]}"; do
 
     printf '%s\n' "$relative" >> "$TOUCHED_FILE"
     sync -f "$TOUCHED_FILE"
-    ROLLBACK_TOUCHED[$i]=1
+    ROLLBACK_TOUCHED[i]=1
     if [[ -L "$destination" ]]; then
         rm -f -- "$destination"
     fi
