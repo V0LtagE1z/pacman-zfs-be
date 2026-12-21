@@ -1,12 +1,12 @@
 # pacman-zfs-be
 
-**Recovered source baseline — not yet an installable release.**
+**Work in progress — installer and uninstaller are implemented on the development branch; no release has been tagged.**
 
-A set of Bash utilities and ALPM hooks for ZFS Boot Environment snapshots around Pacman transactions, package-change auditing, retention, and periodic snapshots.
+A set of Bash utilities, ALPM hooks, and systemd timers for ZFS Boot Environment snapshots around Pacman transactions, package-change auditing, retention, and periodic snapshots.
 
-The files in this repository were recovered from a working CachyOS installation. This first baseline intentionally preserves the existing implementation rather than silently refactoring it. It is a starting point for review, testing, configuration work, and packaging.
+The scripts were recovered from a working CachyOS installation and then refactored around a shared, validated configuration. The current branch includes a staging-capable installer, conservative uninstaller, mocked tests, and CI configuration. It is still awaiting testing on a disposable system with a real ZFS pool before being treated as a release.
 
-> **Warning:** Do not run an installer from this repository yet. No installer is included in this baseline. The scripts currently contain machine-specific assumptions, especially `ROOT_PARENT="zroot/ROOT"`.
+> **Caution:** Do not deploy this on a system whose data you cannot risk. Start with `--dry-run`, then validate the complete workflow on a disposable ZFS system. The example configuration retains `ROOT_PARENT="zroot/ROOT"`; other layouts must be configured explicitly.
 
 ## Components
 
@@ -17,6 +17,10 @@ The files in this repository were recovered from a working CachyOS installation.
 | `scripts/zfs-be-retention` | Removes old automatically-created BEs and post-transaction snapshots, with dry-run and apply modes. |
 | `scripts/zfs-periodic-snapshot` | Creates weekly/monthly snapshots and prunes older matching snapshots. |
 | `scripts/zfs-audit` | Lists and displays transaction records, checks integrity, and reports whether associated ZFS objects still exist. |
+| `scripts/pacman-zfs-be-install` | Performs host preflight and installs scripts, hooks, and systemd units with backups and a managed-file manifest. |
+| `scripts/pacman-zfs-be-uninstall` | Removes unchanged managed files, restores previous files, and preserves runtime data. |
+| `lib/common.sh` | Loads and validates shared configuration for all scripts. |
+| `config/` | Example system configuration. |
 | `hooks/` | ALPM hooks for pre/post transaction actions and retention. |
 | `systemd/` | Weekly and monthly oneshot services and persistent timers. |
 
@@ -31,18 +35,147 @@ The files in this repository were recovered from a working CachyOS installation.
 
 The two pre-transaction hooks use `AbortOnFail`. The post-transaction hooks do not.
 
+## Configuration
+
+The scripts load `/etc/pacman-zfs-be.conf` by default. For isolated testing,
+`PACMAN_ZFS_BE_CONFIG_FILE` can point to a separate configuration file; the same
+ownership and permission checks still apply. Start from
+`config/pacman-zfs-be.conf.example`; its defaults preserve the recovered
+CachyOS installation.
+
+The configuration controls:
+
+- `ROOT_PARENT`: parent dataset containing root Boot Environments.
+- `BE_STATE_DIR` and `REPORT_BASE`: runtime state and audit storage paths.
+- `KEEP_BES`, `KEEP_POST`, `KEEP_WEEKLY`, and `KEEP_MONTHLY`: retention limits.
+- `ZBM_INTEGRATION`: when true, marks automatic clones with the supported
+  `org.zfsbootmenu:active=on` property to keep them eligible for the ZFSBootMenu list.
+- `PACMAN_BIN` and `PACMAN_CONF_BIN`: Pacman executable paths.
+- `PACMAN_ZFS_PACKAGE_REPORT_BIN`: installed reporter path used by the audit tool.
+
+The configuration is sourced as Bash by privileged scripts. It must be a
+regular file owned by root (when running as root) and not writable by group or
+other users. Treat it as trusted administrator-controlled code.
+
+### ZFSBootMenu and writable recovery environments
+
+When `ZBM_INTEGRATION=true`, the installer marks automatic clones with
+`org.zfsbootmenu:active=on` so they remain eligible for the menu. This does
+not, by itself, make the root filesystem writable.
+
+With the traditional mkinitcpio `zfs` hook, the root mount defaults to
+read-only unless the effective kernel command line contains the standalone
+`rw` argument. Configure `rw` in the inherited
+`org.zfsbootmenu:commandline` property on the BE parent (for example,
+`zroot/ROOT`) so newly-created clones receive it. The installer checks the
+active root dataset's effective property and warns when `rw` is absent; it
+does not change ZFSBootMenu or kernel command-line settings automatically.
+After booting a recovery BE, verify both `findmnt -no SOURCE,OPTIONS /`
+and `zpool get readonly <pool>` before relying on write operations.
+
+The test suite sets `PACMAN_ZFS_BE_TEST_MODE=1` to allow non-root execution of
+mocked `--dry-run` cases for the periodic snapshot and BE retention scripts.
+This flag never allows non-root `--apply` operations and is intended only for
+tests.
+
+## Installation
+
+The installer is intended for an Arch Linux system using Pacman/ALPM and ZFS.
+Run it from a checkout of this repository:
+
+```bash
+sudo bash ./scripts/pacman-zfs-be-install --dry-run
+sudo bash ./scripts/pacman-zfs-be-install
+```
+
+The dry-run performs the host preflight without writing files. The real install
+requires root, an imported ZFS pool, an existing `ROOT_PARENT` dataset, and an
+active root dataset that is a direct child of `ROOT_PARENT` with
+`mountpoint=/` and `canmount=noauto`. It also checks the configured Pacman
+executables and required system tools.
+
+If the machine uses a different dataset layout and has no configuration file
+yet, copy the example first, edit `ROOT_PARENT`, and rerun the preflight:
+
+```bash
+sudo install -Dm0644 ./config/pacman-zfs-be.conf.example /etc/pacman-zfs-be.conf
+sudoedit /etc/pacman-zfs-be.conf
+sudo bash ./scripts/pacman-zfs-be-install --dry-run
+```
+
+The installer never overwrites an existing `/etc/pacman-zfs-be.conf`. On first
+installation it creates that file from the example. Conflicting managed files
+are backed up under `/var/backups/pacman-zfs-be/`; subsequent identical
+installations do not create duplicate backups. The installer records the
+checksums of its managed files under
+`/var/lib/pacman-zfs-be/installer/`.
+
+Before changing destinations, the installer saves their prior contents in a
+temporary rollback directory and records each path in a write-ahead journal.
+Ordinary command failures, `SIGINT`, and `SIGTERM` before the final manifest
+commit trigger a rollback. A power loss or `SIGKILL` cannot run that trap: a
+leftover `rollback.*` directory is therefore treated as an interrupted
+installation, and both installer and uninstaller refuse to proceed. Inspect
+its `touched.list`; for each listed path, restore the matching copy from the
+rollback directory when present, or remove the target when no prior copy
+exists. Keep any associated backup directory until recovery is verified.
+
+Systemd units are installed but are not enabled automatically. To enable the
+weekly and monthly timers immediately, run the installer with
+`--enable-timers`, or enable them yourself after installation:
+
+```bash
+sudo systemctl enable --now zfs-snapshot-weekly.timer zfs-snapshot-monthly.timer
+```
+
+Because both timers use `Persistent=true`, enabling them can trigger a missed
+calendar event. Review this behavior before enabling them on a system where
+immediate catch-up snapshots are undesirable.
+
+The installer also supports staging into an isolated root directory. This
+is used by the automated installer tests and does not run host ZFS preflight.
+The installer and uninstaller reject symbolic links in destination parent
+components to prevent paths inside the staging root from escaping into the
+host filesystem:
+
+```bash
+bash ./scripts/pacman-zfs-be-install --root /tmp/pacman-zfs-be-root
+```
+
+## Uninstallation
+
+The installer places a standalone uninstaller at
+`/usr/local/sbin/pacman-zfs-be-uninstall`:
+
+```bash
+sudo /usr/local/sbin/pacman-zfs-be-uninstall --dry-run
+sudo /usr/local/sbin/pacman-zfs-be-uninstall
+```
+
+Use `--dry-run` first to preview which files would be removed, which previous
+files would be restored, and which locally modified files would be preserved.
+
+The uninstaller removes a managed file only when its checksum still matches
+the installed manifest. Locally modified files are preserved. Files that
+existed before installation are restored from the backup directory.
+
+Uninstallation deliberately preserves `/etc/pacman-zfs-be.conf`,
+`/var/lib/pacman-zfs-be`, `/var/log/zfs-pacman`, installer backups, ZFS
+snapshots, datasets, and Boot Environments. It does not purge package
+manifests, transaction reports, or logs. Review preserved locally modified
+files manually; they are not removed automatically.
+
 ## Current assumptions and limitations
 
-This baseline reflects the original machine-specific implementation. In particular:
+This project remains specifically a Pacman/ALPM integration, not a general
+Linux package-manager abstraction.
 
-- Pacman/ALPM is required; this is not currently a general Linux package-manager integration.
-- The scripts assume the root dataset is a direct child of `zroot/ROOT`.
-- The active root dataset is expected to have `mountpoint=/` and `canmount=noauto`.
-- The pre-transaction clone receives the `org.zfsbootmenu:description` property, so the BE presentation is tailored to ZFSBootMenu.
-- Package-report state is stored under `/var/lib/pacman-zfs-be` and `/var/log/zfs-pacman`.
-- The package reporter assumes Pacman and common utilities at their current paths, including `/usr/bin/pacman`.
-- Weekly/monthly snapshots currently use `KEEP=1`; BE and post-transaction retention currently use `KEEP_BES=10` and `KEEP_POST=10`.
-- The periodic snapshot script searches recursively below `zroot/ROOT` for matching weekly/monthly snapshot names. This behavior needs review before general use on systems with additional datasets or independently-created snapshots.
+- The configured root dataset parent must contain the active root dataset as a
+  direct child.
+- The active root dataset is expected to have `mountpoint=/` and
+  `canmount=noauto`.
+- Weekly/monthly snapshots use `KEEP_WEEKLY=1` and `KEEP_MONTHLY=1` by default; BE and post-transaction retention use `KEEP_BES=10` and `KEEP_POST=10`.
+- Weekly/monthly retention is scoped to the exact active root Boot Environment dataset; snapshots on sibling BEs, descendant datasets, or manually named snapshots are not candidates.
 - The scripts snapshot the root/Boot Environment datasets; they do not automatically snapshot separately-mounted datasets such as `/home`, `/var/log`, or package caches.
 
 These are documented observations, not promises of portability. Test on a disposable pool or VM before adapting this code to another system.
@@ -56,16 +189,34 @@ These are documented observations, not promises of portability. Test on a dispos
 
 Both timers use `Persistent=true`.
 
+## Teste de integração ZFS real (opt-in)
+
+O alvo `make check` usa respostas simuladas para testar a lógica sem operações ZFS reais. Para exercitar snapshots, clones, propriedades, relatórios e retenção contra um pool temporário, execute manualmente:
+
+```bash
+sudo make integration-zfs
+```
+
+Esse teste exige root, ZFS carregado e `fallocate`. Ele pré-aloca um arquivo de 1 GiB em `/var/tmp` e cria um pool temporário chamado `pzbe_itest_<PID>` usando esse arquivo como vdev. Não usa discos ou pools existentes, não monta o dataset de teste em `/` e não está incluído em `make check`.
+
+O teste substitui `findmnt` apenas no ambiente dos processos de teste para que os scripts identifiquem o dataset descartável como raiz ativa. As operações `zfs` e `zpool` são reais. O teste verifica a propriedade `org.zfsbootmenu:active=on`, mas **não** inicializa o computador pelo clone nem valida a interface de boot do ZFSBootMenu.
+
+Ao terminar normalmente, o script confere o GUID do pool criado, destrói somente esse pool e remove o diretório temporário. Se houver interrupção por `SIGKILL` ou falta de energia, o trap de limpeza não poderá executar: nesse caso, inspecione `zpool list`, `zpool status` e o caminho do vdev antes de qualquer limpeza manual. Nunca remova o arquivo vdev enquanto o pool estiver importado.
+
+Um vdev baseado em arquivo é apropriado para experimentos isolados, não para armazenamento de produção; consulte a [documentação do OpenZFS sobre criação de pools](https://openzfs.github.io/openzfs-docs/man/8/zpool-create.8.html).
+
 ## Repository status / next engineering steps
 
 - [x] Recover the five active scripts.
 - [x] Recover the five ALPM hooks.
 - [x] Recover the four custom systemd units.
+- [x] Centralize runtime configuration and validation.
 - [ ] Review hard-coded dataset and path assumptions.
-- [ ] Move settings into a root-owned configuration file.
-- [ ] Add preflight checks for pool, dataset layout, tools, and ZFSBootMenu metadata expectations.
-- [ ] Add a safe, idempotent installer with backups and an uninstall path that preserves logs and transaction records.
-- [ ] Add tests (including dry-run behavior) and ShellCheck validation.
+- [x] Move settings into a root-owned configuration file.
+- [x] Add preflight checks for the imported pool, dataset layout, and required tools; use the documented ZFSBootMenu visibility property.
+- [x] Add a safe, idempotent installer with backups and a conservative uninstaller that preserves logs and transaction records.
+- [x] Add configuration, retention-scope, and mocked dry-run tests for periodic and BE retention.
+- [x] Add ShellCheck validation target.
 - [ ] Decide project license before publishing.
 - [ ] Test on a disposable ZFS system before tagging a release.
 

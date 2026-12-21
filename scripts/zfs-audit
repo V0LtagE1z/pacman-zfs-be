@@ -2,10 +2,25 @@
 set -Eeuo pipefail
 umask 027
 
-BASE="/var/log/zfs-pacman"
+# Load shared configuration from the source tree or installed location.
+_PZB_SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+if [[ -r "$_PZB_SCRIPT_DIR/../lib/common.sh" ]]; then
+    # shellcheck source=lib/common.sh
+    source "$_PZB_SCRIPT_DIR/../lib/common.sh"
+elif [[ -r "/usr/local/libexec/pacman-zfs-be-common.sh" ]]; then
+    # shellcheck source=lib/common.sh
+    source "/usr/local/libexec/pacman-zfs-be-common.sh"
+else
+    printf '[pacman-zfs-be] ERRO: biblioteca comum não encontrada.\n' >&2
+    exit 1
+fi
+pacman_zfs_be_load_config || exit 1
+unset _PZB_SCRIPT_DIR
+
+BASE="$REPORT_BASE"
 REPORTS="$BASE/transactions"
 MANIFESTS="$BASE/manifests"
-REPORTER="/usr/local/bin/pacman-zfs-package-report"
+REPORTER="$PACMAN_ZFS_PACKAGE_REPORT_BIN"
 
 log() {
     printf '[zfs-audit] %s\n' "$*"
@@ -296,65 +311,3 @@ case "$1" in
         die "Comando desconhecido: $1"
         ;;
 esac
-
-◄ 0s ⋈┈◎ echo "===== SYSTEMD UNIT FILES ====="                                ⌂ 22:23
-         systemctl list-unit-files --no-legend | rg -i 'zfs|snapshot'
-
-         echo
-         echo "===== ACTIVE TIMERS ====="
-         systemctl list-timers --all --no-pager | rg -i 'zfs|snapshot'
-
-         echo
-         echo "===== SYSTEMD CONFIGURATION FILES ====="
-         sudo find /etc/systemd/system /usr/lib/systemd/system \
-                 -type f \( -iname '*zfs*' -o -iname '*snapshot*' \) \
-                 -print 2>/dev/null | sort
-===== SYSTEMD UNIT FILES =====
-zfs-import-cache.service                           enabled         enabled
-zfs-import-scan.service                            disabled        disabled
-zfs-import.service                                 masked          disabled
-zfs-load-key.service                               masked          disabled
-zfs-mount.service                                  disabled        enabled
-zfs-mount@.service                                 disabled        disabled
-zfs-scrub@.service                                 static          -
-zfs-share.service                                  disabled        enabled
-zfs-snapshot-monthly.service                       static          -
-zfs-snapshot-weekly.service                        static          -
-zfs-trim@.service                                  static          -
-zfs-volume-wait.service                            disabled        enabled
-zfs-zed.service                                    enabled         enabled
-zfs-import.target                                  enabled         enabled
-zfs-volumes.target                                 disabled        disabled
-zfs.target                                         enabled         enabled
-zfs-scrub-monthly@.timer                           disabled        disabled
-zfs-scrub-weekly@.timer                            disabled        disabled
-zfs-snapshot-monthly.timer                         enabled         disabled
-zfs-snapshot-weekly.timer                          enabled         disabled
-zfs-trim-monthly@.timer                            disabled        disabled
-zfs-trim-weekly@.timer                             disabled        disabled
-
-===== ACTIVE TIMERS =====
-Sun 2026-12-27 03:00:00 -03        6 days Sun 2026-12-20 03:00:15 -03         - zfs-snapshot-weekly.timer        zfs-snapshot-weekly.service
-Fri 2027-01-01 03:30:00 -03 1 week 4 days Wed 2026-12-09 05:15:51 -03         - zfs-snapshot-monthly.timer       zfs-snapshot-monthly.service
-
-===== SYSTEMD CONFIGURATION FILES =====
-/etc/systemd/system/zfs-snapshot-monthly.service
-/etc/systemd/system/zfs-snapshot-monthly.timer
-/etc/systemd/system/zfs-snapshot-weekly.service
-/etc/systemd/system/zfs-snapshot-weekly.timer
-/usr/lib/systemd/system/zfs-import-cache.service
-/usr/lib/systemd/system/zfs-import-scan.service
-/usr/lib/systemd/system/zfs-import.target
-/usr/lib/systemd/system/zfs-mount.service
-/usr/lib/systemd/system/zfs-mount@.service
-/usr/lib/systemd/system/zfs-scrub-monthly@.timer
-/usr/lib/systemd/system/zfs-scrub@.service
-/usr/lib/systemd/system/zfs-scrub-weekly@.timer
-/usr/lib/systemd/system/zfs-share.service
-/usr/lib/systemd/system/zfs.target
-/usr/lib/systemd/system/zfs-trim-monthly@.timer
-/usr/lib/systemd/system/zfs-trim@.service
-/usr/lib/systemd/system/zfs-trim-weekly@.timer
-/usr/lib/systemd/system/zfs-volumes.target
-/usr/lib/systemd/system/zfs-volume-wait.service
-/usr/lib/systemd/system/zfs-zed.service

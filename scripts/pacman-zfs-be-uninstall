@@ -1,0 +1,270 @@
+#!/usr/bin/bash
+set -Eeuo pipefail
+umask 077
+
+DEST_ROOT="/"
+STAGING=0
+DRY_RUN=0
+
+log() {
+    printf '[pacman-zfs-be-uninstall] %s\n' "$*"
+}
+
+die() {
+    log "ERRO: $*" >&2
+    exit 1
+}
+
+# Do not let a staging path escape through an intermediate symlink.
+assert_no_symlink_ancestors() {
+    local destination="$1" parent current component
+    local -a components=()
+    parent="$(dirname -- "$destination")"
+    current="/"
+    IFS='/' read -r -a components <<< "${parent#/}"
+    for component in "${components[@]}"; do
+        [[ -n "$component" ]] || continue
+        current="${current%/}/$component"
+        [[ ! -L "$current" ]] ||
+            die "Componente ancestral é link simbólico: $current (destino: $destination)"
+    done
+}
+
+usage() {
+    cat <<'HELP'
+Uso: sudo pacman-zfs-be-uninstall [--dry-run] [--root DIR]
+
+Remove somente os arquivos gerenciados pelo instalador e cujos checksums ainda
+correspondam à versão instalada. Arquivos alterados localmente são preservados.
+
+Nunca remove:
+  - /etc/pacman-zfs-be.conf
+  - /var/lib/pacman-zfs-be (estado e marcadores de transação)
+  - /var/log/zfs-pacman (relatórios e auditoria)
+  - snapshots, datasets ou Boot Environments ZFS
+  - backups criados durante a instalação
+
+--dry-run mostra o que seria removido/restaurado sem alterar arquivos.
+--root DIR permite testar a desinstalação em uma árvore isolada.
+HELP
+}
+
+while (($#)); do
+    case "$1" in
+        --dry-run) DRY_RUN=1 ;;
+        --root)
+            (($# >= 2)) || die "--root exige um diretório."
+            DEST_ROOT="$2"
+            STAGING=1
+            shift
+            ;;
+        -h|--help) usage; exit 0 ;;
+        *) die "Opção desconhecida: $1" ;;
+    esac
+    shift
+done
+
+[[ "$DEST_ROOT" == /* ]] || die "--root precisa ser um caminho absoluto."
+[[ "$DEST_ROOT" != *$'\n'* ]] || die "Caminho de destino inválido."
+if [[ "$DEST_ROOT" != "/" ]]; then
+    [[ -d "$DEST_ROOT" ]] || die "Árvore de destino não existe: $DEST_ROOT"
+    DEST_ROOT="$(cd -- "$DEST_ROOT" && pwd -P)"
+fi
+if (( STAGING )) && [[ "$DEST_ROOT" == "/" ]]; then
+    die "--root não pode apontar para a raiz real do sistema."
+fi
+
+if (( ! STAGING && EUID != 0 )); then
+    die "Execute como root."
+fi
+
+CONTROL_DIR="$DEST_ROOT/var/lib/pacman-zfs-be/installer"
+MANIFEST="$CONTROL_DIR/managed-files.sha256"
+BACKUP_ROOT="$DEST_ROOT/var/backups/pacman-zfs-be"
+
+assert_no_symlink_ancestors "$MANIFEST"
+assert_no_symlink_ancestors "$CONTROL_DIR/timers-state.before"
+assert_no_symlink_ancestors "$BACKUP_ROOT"
+
+for directory in "$DEST_ROOT/var/lib/pacman-zfs-be" "$CONTROL_DIR" "$BACKUP_ROOT"; do
+    if [[ -e "$directory" || -L "$directory" ]]; then
+        [[ -d "$directory" && ! -L "$directory" ]] ||
+            die "Diretório de controle inválido ou link simbólico: $directory"
+        if (( ! STAGING )); then
+            [[ "$(stat -c '%u' -- "$directory")" == "0" ]] ||
+                die "Diretório de controle não pertence a root: $directory"
+        fi
+    fi
+done
+
+if [[ -d "$CONTROL_DIR" ]] && compgen -G "$CONTROL_DIR/rollback.*" >/dev/null; then
+    die "Há um rollback de instalação não concluído em $CONTROL_DIR. Inspecione-o antes de desinstalar."
+fi
+
+[[ -f "$MANIFEST" && ! -L "$MANIFEST" ]] ||
+    die "Manifesto de instalação não encontrado: $MANIFEST"
+
+if (( ! STAGING )); then
+    owner="$(stat -c '%u' -- "$MANIFEST")"
+    mode="$(stat -c '%a' -- "$MANIFEST")"
+    [[ "$owner" == "0" ]] || die "Manifesto não pertence a root."
+    (( (8#$mode & 0022) == 0 )) || die "Manifesto permite escrita por grupo/outros."
+    if (( ! DRY_RUN )); then
+        command -v systemctl >/dev/null 2>&1 || die "systemctl não encontrado."
+    fi
+fi
+command -v sha256sum >/dev/null 2>&1 || die "sha256sum não encontrado."
+
+file_hash() {
+    sha256sum -- "$1" | awk '{print $1}'
+}
+
+latest_backup() {
+    local relative="$1"
+    local -a matches=()
+    [[ -d "$BACKUP_ROOT" ]] || return 1
+    mapfile -t matches < <(
+        find "$BACKUP_ROOT" \( -type f -o -type l \) -path "*/$relative" -print |
+            LC_ALL=C sort -r
+    )
+    (( ${#matches[@]} > 0 )) || return 1
+    printf '%s' "${matches[0]}"
+}
+
+declare -A TIMER_WAS_ENABLED=()
+declare -A TIMER_WAS_ACTIVE=()
+TIMER_STATE="$CONTROL_DIR/timers-state.before"
+
+if [[ -e "$TIMER_STATE" || -L "$TIMER_STATE" ]]; then
+    [[ -f "$TIMER_STATE" && ! -L "$TIMER_STATE" ]] ||
+        die "Estado anterior dos timers inválido."
+    if (( ! STAGING )); then
+        [[ "$(stat -c '%u' -- "$TIMER_STATE")" == "0" ]] ||
+            die "Estado anterior dos timers não pertence a root."
+        timer_state_mode="$(stat -c '%a' -- "$TIMER_STATE")"
+        (( (8#$timer_state_mode & 0022) == 0 )) ||
+            die "Estado anterior dos timers permite escrita por grupo/outros."
+    fi
+    while read -r timer enabled active; do
+        case "$timer" in
+            zfs-snapshot-weekly.timer|zfs-snapshot-monthly.timer) ;;
+            *) die "Nome de timer inválido em $TIMER_STATE." ;;
+        esac
+        [[ "$enabled" == "0" || "$enabled" == "1" ]] ||
+            die "Estado de habilitação inválido em $TIMER_STATE."
+        [[ "$active" == "0" || "$active" == "1" ]] ||
+            die "Estado de execução inválido em $TIMER_STATE."
+        TIMER_WAS_ENABLED["$timer"]="$enabled"
+        TIMER_WAS_ACTIVE["$timer"]="$active"
+    done < "$TIMER_STATE"
+fi
+
+# Stop a timer only when its unit file still matches the installed manifest.
+# Its pre-install enabled/active state is restored after the unit files return.
+if (( ! STAGING && ! DRY_RUN )); then
+    for timer in zfs-snapshot-weekly.timer zfs-snapshot-monthly.timer; do
+        relative="etc/systemd/system/$timer"
+        expected="$(awk -v path="$relative" '$2 == path { print $1; exit }' "$MANIFEST")"
+        unit_file="$DEST_ROOT/$relative"
+        if [[ -n "$expected" && -f "$unit_file" && ! -L "$unit_file" ]] &&
+           [[ "$(file_hash "$unit_file")" == "$expected" ]] &&
+           { systemctl is-enabled --quiet "$timer" 2>/dev/null ||
+             systemctl is-active --quiet "$timer" 2>/dev/null; }; then
+            systemctl disable --now "$timer" ||
+                die "Não foi possível parar/desabilitar $timer; desinstalação interrompida."
+        fi
+    done
+fi
+
+removed=0
+restored=0
+preserved=0
+
+while read -r expected relative; do
+    [[ "$expected" =~ ^[a-f0-9]{64}$ ]] ||
+        die "Checksum inválido no manifesto."
+    [[ -n "$relative" && "$relative" != /* && "$relative" != *$'\n'* ]] ||
+        die "Caminho inválido no manifesto."
+    case "/$relative/" in
+        *"/../"*) die "Caminho inseguro no manifesto: $relative" ;;
+    esac
+
+    destination="$DEST_ROOT/$relative"
+    # The manifest is root-controlled, but still reject symlinked ancestors
+    # before hashing, deleting, or restoring any managed path.
+    assert_no_symlink_ancestors "$destination"
+    if [[ ! -e "$destination" && ! -L "$destination" ]]; then
+        continue
+    fi
+
+    if [[ -L "$destination" || ! -f "$destination" ]]; then
+        log "Preservado (não é arquivo regular): /$relative"
+        preserved=$((preserved + 1))
+        continue
+    fi
+
+    current="$(file_hash "$destination")"
+    if [[ "$current" != "$expected" ]]; then
+        log "Preservado (alterado localmente): /$relative"
+        preserved=$((preserved + 1))
+        continue
+    fi
+
+    backup="$(latest_backup "$relative" || true)"
+    if [[ -n "$backup" ]]; then
+        assert_no_symlink_ancestors "$backup"
+    fi
+    if (( DRY_RUN )); then
+        if [[ -n "$backup" ]]; then
+            log "Restauraria /$relative a partir de $backup"
+            restored=$((restored + 1))
+        else
+            log "Removeria /$relative"
+        fi
+        removed=$((removed + 1))
+        continue
+    fi
+
+    rm -f -- "$destination"
+    removed=$((removed + 1))
+
+    if [[ -n "$backup" ]]; then
+        restore_parent="$(dirname -- "$destination")"
+        if [[ ! -d "$restore_parent" ]]; then
+            install -d -m 0755 -- "$restore_parent"
+        fi
+        cp -a -- "$backup" "$destination"
+        log "Versão anterior restaurada: /$relative"
+        restored=$((restored + 1))
+    else
+        log "Removido: /$relative"
+    fi
+done < "$MANIFEST"
+
+if (( DRY_RUN )); then
+    log "Simulação concluída: $removed arquivo(s) seriam removidos, $restored restaurado(s), $preserved preservado(s). Nenhum arquivo foi alterado."
+    exit 0
+fi
+
+rm -f -- "$MANIFEST" "$TIMER_STATE"
+rmdir -- "$CONTROL_DIR" 2>/dev/null || true
+
+if (( ! STAGING )); then
+    systemctl daemon-reload
+    for timer in zfs-snapshot-weekly.timer zfs-snapshot-monthly.timer; do
+        if [[ "${TIMER_WAS_ENABLED[$timer]:-0}" == "1" ]]; then
+            systemctl enable "$timer" ||
+                log "Aviso: não foi possível restaurar a habilitação de $timer."
+        fi
+        if [[ "${TIMER_WAS_ACTIVE[$timer]:-0}" == "1" ]]; then
+            systemctl start "$timer" ||
+                log "Aviso: não foi possível restaurar a execução de $timer."
+        fi
+    done
+fi
+
+log "Desinstalação concluída: $removed arquivo(s) removido(s), $restored restaurado(s), $preserved preservado(s)."
+log "Configuração, estado, relatórios, logs e backups foram mantidos."
+if (( preserved > 0 )); then
+    log "Revise os arquivos preservados antes de remover manualmente qualquer dado."
+fi

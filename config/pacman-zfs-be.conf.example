@@ -1,0 +1,21 @@
+# pacman-zfs-be configuration
+# Copy to /etc/pacman-zfs-be.conf and edit for this machine.
+# This file is sourced as Bash by privileged scripts. Keep it root-owned
+# and not writable by group or other users (recommended mode: 0644).
+# Defaults below preserve the recovered CachyOS installation.
+
+ROOT_PARENT="zroot/ROOT"
+BE_STATE_DIR="/var/lib/pacman-zfs-be"
+REPORT_BASE="/var/log/zfs-pacman"
+
+KEEP_BES=10
+KEEP_POST=10
+KEEP_WEEKLY=1
+KEEP_MONTHLY=1
+
+# Set false if this system does not use ZFSBootMenu.
+ZBM_INTEGRATION=true
+
+PACMAN_BIN="/usr/bin/pacman"
+PACMAN_CONF_BIN="/usr/bin/pacman-conf"
+PACMAN_ZFS_PACKAGE_REPORT_BIN="/usr/local/bin/pacman-zfs-package-report"

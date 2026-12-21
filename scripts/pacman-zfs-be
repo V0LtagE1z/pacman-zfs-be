@@ -2,8 +2,22 @@
 set -Eeuo pipefail
 umask 077
 
-ROOT_PARENT="zroot/ROOT"
-STATE_DIR="/var/lib/pacman-zfs-be"
+# Load shared configuration from the source tree or installed location.
+_PZB_SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+if [[ -r "$_PZB_SCRIPT_DIR/../lib/common.sh" ]]; then
+    # shellcheck source=lib/common.sh
+    source "$_PZB_SCRIPT_DIR/../lib/common.sh"
+elif [[ -r "/usr/local/libexec/pacman-zfs-be-common.sh" ]]; then
+    # shellcheck source=lib/common.sh
+    source "/usr/local/libexec/pacman-zfs-be-common.sh"
+else
+    printf '[pacman-zfs-be] ERRO: biblioteca comum não encontrada.\n' >&2
+    exit 1
+fi
+pacman_zfs_be_load_config || exit 1
+unset _PZB_SCRIPT_DIR
+
+STATE_DIR="$BE_STATE_DIR"
 STATE_FILE="${STATE_DIR}/current"
 
 log() {
@@ -24,7 +38,8 @@ pre_transaction() {
 
     # Preserva o marcador de uma transação anterior interrompida.
     if [[ -e "$STATE_FILE" ]]; then
-        local stale="${STATE_FILE}.stale.$(date -u +%Y%m%dT%H%M%S)-$$"
+        local stale
+        stale="${STATE_FILE}.stale.$(date -u +%Y%m%dT%H%M%S)-$$"
         mv -- "$STATE_FILE" "$stale"
         log "Marcador anterior preservado em $stale"
     fi
@@ -75,15 +90,17 @@ pre_transaction() {
         die "Falha ao criar o Boot Environment."
     fi
 
-    if ! zfs set \
-        "org.zfsbootmenu:description=Pre-pacman transaction ${id}" \
-        "$be_ds"; then
+    if [[ "$ZBM_INTEGRATION" == "true" ]]; then
+        if ! zfs set \
+            "org.zfsbootmenu:active=on" \
+            "$be_ds"; then
 
-        zfs destroy -r "$be_ds" ||
-            log "Não foi possível remover o clone incompleto."
-        zfs destroy "$snapshot_name" ||
-            log "Não foi possível remover o snapshot incompleto."
-        die "Falha ao configurar a descrição do ambiente."
+            zfs destroy -r "$be_ds" ||
+                log "Não foi possível remover o clone incompleto."
+            zfs destroy "$snapshot_name" ||
+                log "Não foi possível remover o snapshot incompleto."
+            die "Falha ao marcar o ambiente como visível no menu do ZFSBootMenu."
+        fi
     fi
 
     tmp="$(mktemp "${STATE_DIR}/current.XXXXXX")"

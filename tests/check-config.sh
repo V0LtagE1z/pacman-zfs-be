@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=lib/common.sh
+source "$ROOT/lib/common.sh"
+
+tmp="$(mktemp -d)"
+trap 'rm -rf -- "$tmp"' EXIT
+
+fail() {
+    printf 'FAIL %s\n' "$*" >&2
+    exit 1
+}
+
+: > "$tmp/defaults.conf"
+chmod 0600 "$tmp/defaults.conf"
+pacman_zfs_be_load_config "$tmp/defaults.conf" || fail "default configuration rejected"
+[[ "$ROOT_PARENT" == "zroot/ROOT" ]] || fail "default ROOT_PARENT is incorrect"
+[[ "$BE_STATE_DIR" == "/var/lib/pacman-zfs-be" ]] || fail "default BE_STATE_DIR is incorrect"
+[[ "$REPORT_BASE" == "/var/log/zfs-pacman" ]] || fail "default REPORT_BASE is incorrect"
+[[ "$KEEP_BES" == 10 && "$KEEP_POST" == 10 ]] || fail "default BE retention is incorrect"
+[[ "$KEEP_WEEKLY" == 1 && "$KEEP_MONTHLY" == 1 ]] || fail "default periodic retention is incorrect"
+[[ "$ZBM_INTEGRATION" == true ]] || fail "default ZBM_INTEGRATION is incorrect"
+
+cat > "$tmp/valid.conf" <<'EOF'
+ROOT_PARENT="tank/ROOT"
+BE_STATE_DIR="/var/lib/custom-zfs-be"
+REPORT_BASE="/var/log/custom-zfs-audit"
+KEEP_BES=12
+KEEP_POST=8
+KEEP_WEEKLY=2
+KEEP_MONTHLY=3
+ZBM_INTEGRATION=false
+PACMAN_BIN="/opt/pacman/bin/pacman"
+PACMAN_CONF_BIN="/opt/pacman/bin/pacman-conf"
+PACMAN_ZFS_PACKAGE_REPORT_BIN="/usr/local/bin/pacman-zfs-package-report"
+EOF
+chmod 0600 "$tmp/valid.conf"
+
+pacman_zfs_be_load_config "$tmp/valid.conf" || fail "valid configuration rejected"
+[[ "$ROOT_PARENT" == "tank/ROOT" ]] || fail "ROOT_PARENT override not loaded"
+[[ "$KEEP_BES" == 12 && "$KEEP_POST" == 8 ]] || fail "BE retention overrides not loaded"
+[[ "$KEEP_WEEKLY" == 2 && "$KEEP_MONTHLY" == 3 ]] || fail "periodic retention overrides not loaded"
+[[ "$ZBM_INTEGRATION" == false ]] || fail "ZBM toggle not loaded"
+[[ "$PACMAN_BIN" == "/opt/pacman/bin/pacman" ]] || fail "PACMAN_BIN override not loaded"
+
+ln -s "$tmp/valid.conf" "$tmp/symlink.conf"
+if pacman_zfs_be_load_config "$tmp/symlink.conf" >/dev/null 2>&1; then
+    fail "symbolic-link configuration was accepted"
+fi
+
+chmod 0664 "$tmp/valid.conf"
+if pacman_zfs_be_load_config "$tmp/valid.conf" >/dev/null 2>&1; then
+    fail "group-writable configuration was accepted"
+fi
+chmod 0600 "$tmp/valid.conf"
+
+cat > "$tmp/invalid-dataset.conf" <<'EOF'
+ROOT_PARENT="../unsafe"
+EOF
+chmod 0600 "$tmp/invalid-dataset.conf"
+if pacman_zfs_be_load_config "$tmp/invalid-dataset.conf" >/dev/null 2>&1; then
+    fail "invalid ROOT_PARENT accepted"
+fi
+
+cat > "$tmp/invalid-count.conf" <<'EOF'
+KEEP_BES=0
+EOF
+chmod 0600 "$tmp/invalid-count.conf"
+if pacman_zfs_be_load_config "$tmp/invalid-count.conf" >/dev/null 2>&1; then
+    fail "zero retention count accepted"
+fi
+
+cat > "$tmp/invalid-toggle.conf" <<'EOF'
+ZBM_INTEGRATION=yes
+EOF
+chmod 0600 "$tmp/invalid-toggle.conf"
+if pacman_zfs_be_load_config "$tmp/invalid-toggle.conf" >/dev/null 2>&1; then
+    fail "invalid ZBM_INTEGRATION accepted"
+fi
+
+cat > "$tmp/invalid-path.conf" <<'EOF'
+REPORT_BASE="relative/path"
+EOF
+chmod 0600 "$tmp/invalid-path.conf"
+if pacman_zfs_be_load_config "$tmp/invalid-path.conf" >/dev/null 2>&1; then
+    fail "relative REPORT_BASE accepted"
+fi
+
+if ! pacman_zfs_be_kcl_has_rw "quiet rw loglevel=4"; then
+    fail "standalone rw kernel argument was not recognized"
+fi
+if pacman_zfs_be_kcl_has_rw "quiet read_write=1 loglevel=4"; then
+    fail "read_write=1 was incorrectly treated as the standalone rw argument"
+fi
+if pacman_zfs_be_kcl_has_rw "quiet ro loglevel=4"; then
+    fail "ro was incorrectly treated as rw"
+fi
+
+printf 'PASS configuration defaults and overrides\n'
+printf 'PASS symlink, permissions, dataset, count, toggle, and path rejection\n'
+printf 'PASS ZFSBootMenu rw kernel argument detection\n'

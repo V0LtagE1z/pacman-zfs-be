@@ -1,0 +1,561 @@
+#!/usr/bin/bash
+set -Eeuo pipefail
+umask 077
+
+SOURCE_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+DEST_ROOT="/"
+DRY_RUN=0
+ENABLE_TIMERS=0
+STAGING=0
+
+log() {
+    printf '[pacman-zfs-be-install] %s\n' "$*"
+}
+
+die() {
+    log "ERRO: $*" >&2
+    exit 1
+}
+
+# Never follow a symlink in a destination's parent path. A symlink such as
+# STAGE/usr -> /usr would otherwise let --root escape the staging tree.
+assert_no_symlink_ancestors() {
+    local destination="$1" parent current component
+    local -a components=()
+    parent="$(dirname -- "$destination")"
+    current="/"
+    IFS='/' read -r -a components <<< "${parent#/}"
+    for component in "${components[@]}"; do
+        [[ -n "$component" ]] || continue
+        current="${current%/}/$component"
+        [[ ! -L "$current" ]] ||
+            die "Componente ancestral é link simbólico: $current (destino: $destination)"
+    done
+}
+
+usage() {
+    cat <<'HELP'
+Uso: sudo bash ./scripts/pacman-zfs-be-install [opções]
+
+Opções:
+  --dry-run          Executa o preflight e mostra as ações, sem gravar arquivos.
+  --enable-timers    Habilita e inicia os timers semanal e mensal após instalar.
+  --root DIR         Instala em uma árvore de destino (staging), sem tocar no host.
+  -h, --help         Exibe esta ajuda.
+
+A instalação real exige root, ZFS importado e uma raiz ativa compatível com
+ROOT_PARENT. Sem --enable-timers, os timers são instalados, mas permanecem
+no estado de habilitação atual.
+HELP
+}
+
+while (($#)); do
+    case "$1" in
+        --dry-run) DRY_RUN=1 ;;
+        --enable-timers) ENABLE_TIMERS=1 ;;
+        --root)
+            (($# >= 2)) || die "--root exige um diretório."
+            DEST_ROOT="$2"
+            STAGING=1
+            shift
+            ;;
+        -h|--help) usage; exit 0 ;;
+        *) die "Opção desconhecida: $1" ;;
+    esac
+    shift
+done
+
+[[ "$DEST_ROOT" == /* ]] || die "--root precisa ser um caminho absoluto."
+[[ "$DEST_ROOT" != *$'\n'* ]] || die "Caminho de destino inválido."
+if [[ "$DEST_ROOT" != "/" ]]; then
+    if (( DRY_RUN )); then
+        [[ -d "$DEST_ROOT" ]] || die "Para --dry-run com --root, o diretório já precisa existir."
+    else
+        mkdir -p -- "$DEST_ROOT"
+    fi
+    DEST_ROOT="$(cd -- "$DEST_ROOT" && pwd -P)"
+fi
+if (( STAGING )) && [[ "$DEST_ROOT" == "/" ]]; then
+    die "--root não pode apontar para a raiz real do sistema."
+fi
+
+# Keep root-relative paths canonical (e.g. /etc, never //etc).
+if [[ "$DEST_ROOT" == "/" ]]; then
+    DEST_ROOT=""
+fi
+
+if (( ENABLE_TIMERS && STAGING )); then
+    die "--enable-timers não pode ser usado com --root."
+fi
+if (( ENABLE_TIMERS && DRY_RUN )); then
+    die "--enable-timers não pode ser usado com --dry-run."
+fi
+
+if (( ! STAGING && ! DRY_RUN && EUID != 0 )); then
+    die "Execute a instalação real como root."
+fi
+
+if [[ ! -f "$SOURCE_ROOT/lib/common.sh" || -L "$SOURCE_ROOT/lib/common.sh" ]]; then
+    die "Biblioteca lib/common.sh não encontrada na árvore do projeto."
+fi
+
+# Paths below are relative to the destination root. Keep these destinations
+# aligned with the Exec= entries in hooks/ and ExecStart= entries in systemd/.
+declare -a SOURCES=(
+    "$SOURCE_ROOT/lib/common.sh"
+    "$SOURCE_ROOT/scripts/pacman-zfs-be"
+    "$SOURCE_ROOT/scripts/zfs-be-retention"
+    "$SOURCE_ROOT/scripts/zfs-periodic-snapshot"
+    "$SOURCE_ROOT/scripts/pacman-zfs-package-report"
+    "$SOURCE_ROOT/scripts/zfs-audit"
+    "$SOURCE_ROOT/scripts/pacman-zfs-be-uninstall"
+    "$SOURCE_ROOT/hooks/00-zfs-be-pre.hook"
+    "$SOURCE_ROOT/hooks/10-zfs-package-report-pre.hook"
+    "$SOURCE_ROOT/hooks/99-zfs-package-report-post.hook"
+    "$SOURCE_ROOT/hooks/zz-zfs-be-post.hook"
+    "$SOURCE_ROOT/hooks/zzzz-zfs-be-retention.hook"
+    "$SOURCE_ROOT/systemd/zfs-snapshot-weekly.service"
+    "$SOURCE_ROOT/systemd/zfs-snapshot-weekly.timer"
+    "$SOURCE_ROOT/systemd/zfs-snapshot-monthly.service"
+    "$SOURCE_ROOT/systemd/zfs-snapshot-monthly.timer"
+    "$SOURCE_ROOT/config/pacman-zfs-be.conf.example"
+)
+declare -a TARGETS=(
+    "usr/local/libexec/pacman-zfs-be-common.sh"
+    "usr/local/libexec/pacman-zfs-be"
+    "usr/local/libexec/zfs-be-retention"
+    "usr/local/libexec/zfs-periodic-snapshot"
+    "usr/local/bin/pacman-zfs-package-report"
+    "usr/local/bin/zfs-audit"
+    "usr/local/sbin/pacman-zfs-be-uninstall"
+    "usr/share/libalpm/hooks/00-zfs-be-pre.hook"
+    "usr/share/libalpm/hooks/10-zfs-package-report-pre.hook"
+    "usr/share/libalpm/hooks/99-zfs-package-report-post.hook"
+    "usr/share/libalpm/hooks/zz-zfs-be-post.hook"
+    "usr/share/libalpm/hooks/zzzz-zfs-be-retention.hook"
+    "etc/systemd/system/zfs-snapshot-weekly.service"
+    "etc/systemd/system/zfs-snapshot-weekly.timer"
+    "etc/systemd/system/zfs-snapshot-monthly.service"
+    "etc/systemd/system/zfs-snapshot-monthly.timer"
+    "usr/share/doc/pacman-zfs-be/pacman-zfs-be.conf.example"
+)
+declare -a MODES=(
+    0644 0755 0755 0755 0755 0755 0755
+    0644 0644 0644 0644 0644
+    0644 0644 0644 0644 0644
+)
+
+for source in "${SOURCES[@]}"; do
+    [[ -f "$source" && ! -L "$source" ]] || die "Arquivo de origem ausente ou inválido: $source"
+done
+
+CONFIG_PATH="$DEST_ROOT/etc/pacman-zfs-be.conf"
+CONFIG_EXAMPLE="$SOURCE_ROOT/config/pacman-zfs-be.conf.example"
+
+if [[ -e "$CONFIG_PATH" || -L "$CONFIG_PATH" ]]; then
+    [[ -f "$CONFIG_PATH" && ! -L "$CONFIG_PATH" ]] ||
+        die "A configuração existente não é um arquivo regular: $CONFIG_PATH"
+fi
+
+if (( ! STAGING )); then
+    # Validate the same configuration that the installed tools will load.
+    # Missing config is allowed here: the example is installed later.
+    # shellcheck source=lib/common.sh
+    source "$SOURCE_ROOT/lib/common.sh"
+    unset PACMAN_ZFS_BE_CONFIG_FILE
+    pacman_zfs_be_load_config || die "Configuração inválida."
+
+    for binary in "$PACMAN_BIN" "$PACMAN_CONF_BIN"; do
+        [[ -x "$binary" ]] || die "Executável configurado não encontrado: $binary"
+    done
+
+    for command_name in zfs findmnt systemctl sha256sum stat install cp awk sync; do
+        command -v "$command_name" >/dev/null 2>&1 ||
+            die "Dependência obrigatória não encontrada: $command_name"
+    done
+
+    root_dataset="$(findmnt --noheadings --output SOURCE --target /)" ||
+        die "Não foi possível identificar o dataset montado em /."
+
+    case "$root_dataset" in
+        "$ROOT_PARENT"/*) ;;
+        *) die "A raiz ativa ($root_dataset) não pertence a ROOT_PARENT=$ROOT_PARENT." ;;
+    esac
+
+    root_leaf="${root_dataset#"$ROOT_PARENT"/}"
+    [[ -n "$root_leaf" && "$root_leaf" != */* ]] ||
+        die "A raiz ativa precisa ser um filho direto de $ROOT_PARENT."
+
+    zfs list -H -t filesystem -o name "$ROOT_PARENT" >/dev/null 2>&1 ||
+        die "Dataset ROOT_PARENT não encontrado ou indisponível: $ROOT_PARENT"
+
+    root_mountpoint="$(zfs get -H -o value mountpoint "$root_dataset")" ||
+        die "Não foi possível consultar mountpoint de $root_dataset."
+    root_canmount="$(zfs get -H -o value canmount "$root_dataset")" ||
+        die "Não foi possível consultar canmount de $root_dataset."
+
+    [[ "$root_mountpoint" == "/" ]] ||
+        die "O dataset raiz precisa ter mountpoint=/ (atual: $root_mountpoint)."
+    [[ "$root_canmount" == "noauto" ]] ||
+        die "O dataset raiz precisa ter canmount=noauto (atual: $root_canmount)."
+
+    if [[ "$ZBM_INTEGRATION" == "true" ]]; then
+        log "ZBM_INTEGRATION=true: os clones receberão org.zfsbootmenu:active=on para permanecer visíveis no menu."
+        zbm_commandline="$(zfs get -H -o value org.zfsbootmenu:commandline "$root_dataset")" ||
+            die "Não foi possível consultar org.zfsbootmenu:commandline de $root_dataset."
+        if ! pacman_zfs_be_kcl_has_rw "$zbm_commandline"; then
+            log "AVISO: org.zfsbootmenu:commandline efetiva em $root_dataset não contém o argumento 'rw'. Com o hook ZFS do mkinitcpio, o BE pode iniciar em modo somente leitura. Configure 'rw' em org.zfsbootmenu:commandline no ROOT_PARENT para que os clones herdem esse argumento. O instalador não altera essa propriedade."
+        fi
+    else
+        log "Integração com ZFSBootMenu desativada na configuração."
+    fi
+fi
+
+CONTROL_DIR="$DEST_ROOT/var/lib/pacman-zfs-be/installer"
+BACKUP_ROOT="$DEST_ROOT/var/backups/pacman-zfs-be"
+MANIFEST="$CONTROL_DIR/managed-files.sha256"
+OLD_MANIFEST="$MANIFEST"
+BACKUP_DIR=""
+ROLLBACK_DIR=""
+TEMPORARY_MANIFEST=""
+TIMER_STATE_TMP=""
+BACKUP_DIR_CREATED=0
+TIMER_STATE_CREATED=0
+CONFIG_CREATED=0
+MANIFEST_COMMITTED=0
+ROLLBACK_FAILED=0
+declare -a ROLLBACK_EXISTED=()
+declare -a ROLLBACK_TOUCHED=()
+
+# Validate every managed destination and all state/config paths before any
+# directory creation or file write. Leaf-file symlinks remain backup-able.
+assert_no_symlink_ancestors "$CONFIG_PATH"
+assert_no_symlink_ancestors "$CONTROL_DIR/managed-files.sha256"
+assert_no_symlink_ancestors "$BACKUP_ROOT"
+for relative in "${TARGETS[@]}"; do
+    assert_no_symlink_ancestors "$DEST_ROOT/$relative"
+done
+
+rollback_on_exit() {
+    local status=$?
+    trap - EXIT INT TERM
+
+    if (( status != 0 && MANIFEST_COMMITTED == 0 )); then
+        log "Falha antes da conclusão; revertendo os arquivos alterados."
+
+        for ((i = ${#TARGETS[@]} - 1; i >= 0; i--)); do
+            [[ "${ROLLBACK_TOUCHED[$i]:-0}" == "1" ]] || continue
+            destination="$DEST_ROOT/${TARGETS[$i]}"
+
+            if [[ "${ROLLBACK_EXISTED[$i]:-0}" == "1" ]]; then
+                rollback_file="$ROLLBACK_DIR/${TARGETS[$i]}"
+                if [[ -e "$destination" || -L "$destination" ]]; then
+                    if ! rm -f -- "$destination"; then
+                        log "ERRO ao remover arquivo parcial: $destination"
+                        ROLLBACK_FAILED=1
+                        continue
+                    fi
+                fi
+                if [[ -e "$rollback_file" || -L "$rollback_file" ]]; then
+                    restore_parent="$(dirname -- "$destination")"
+                    if [[ ! -d "$restore_parent" ]] &&
+                       ! install -d -m 0755 -- "$restore_parent"; then
+                        log "ERRO ao recriar diretório: $restore_parent"
+                        ROLLBACK_FAILED=1
+                        continue
+                    fi
+                    if ! cp -a -- "$rollback_file" "$destination"; then
+                        log "ERRO ao restaurar: $destination"
+                        ROLLBACK_FAILED=1
+                    fi
+                else
+                    log "Cópia de recuperação ausente: $rollback_file"
+                    ROLLBACK_FAILED=1
+                fi
+            elif [[ -f "$destination" || -L "$destination" ]]; then
+                if ! rm -f -- "$destination"; then
+                    log "ERRO ao remover arquivo criado parcialmente: $destination"
+                    ROLLBACK_FAILED=1
+                fi
+            fi
+        done
+
+        if (( CONFIG_CREATED )) && [[ -f "$CONFIG_PATH" ]]; then
+            if ! rm -f -- "$CONFIG_PATH"; then
+                log "ERRO ao remover a configuração inicial criada pela instalação."
+                ROLLBACK_FAILED=1
+            fi
+        fi
+        if (( TIMER_STATE_CREATED )); then
+            if ! rm -f -- "$CONTROL_DIR/timers-state.before"; then
+                log "ERRO ao remover o estado parcial dos timers."
+                ROLLBACK_FAILED=1
+            fi
+        fi
+        if [[ -n "$TIMER_STATE_TMP" ]] && ! rm -f -- "$TIMER_STATE_TMP"; then
+            log "ERRO ao remover o arquivo temporário dos timers."
+            ROLLBACK_FAILED=1
+        fi
+        if (( BACKUP_DIR_CREATED )) && [[ -n "$BACKUP_DIR" ]]; then
+            if ! rm -rf -- "$BACKUP_DIR"; then
+                log "ERRO ao remover o diretório temporário de backups: $BACKUP_DIR"
+                ROLLBACK_FAILED=1
+            fi
+        fi
+    fi
+
+    if (( ROLLBACK_FAILED )); then
+        log "ATENÇÃO: rollback incompleto. O journal e as cópias foram preservados em $ROLLBACK_DIR."
+    else
+        if [[ -n "$TEMPORARY_MANIFEST" ]]; then
+            rm -f -- "$TEMPORARY_MANIFEST" || true
+        fi
+        if [[ -n "$ROLLBACK_DIR" ]]; then
+            rm -rf -- "$ROLLBACK_DIR" || true
+        fi
+    fi
+    return "$status"
+}
+
+previous_hash() {
+    local relative="$1"
+    [[ -f "$OLD_MANIFEST" ]] || return 1
+    awk -v path="$relative" '$2 == path { print $1; exit }' "$OLD_MANIFEST"
+}
+
+file_hash() {
+    sha256sum -- "$1" | awk '{print $1}'
+}
+
+if (( DRY_RUN )); then
+    log "Preflight concluído. Nenhum arquivo foi alterado."
+    for i in "${!SOURCES[@]}"; do
+        printf '  %s -> /%s (modo %s)\n' "${SOURCES[$i]##*/}" "${TARGETS[$i]}" "${MODES[$i]}"
+    done
+    if [[ ! -e "$CONFIG_PATH" ]]; then
+        log "Criaria $CONFIG_PATH a partir do exemplo, sem sobrescrever configurações existentes."
+    else
+        log "Preservaria a configuração existente: $CONFIG_PATH"
+    fi
+    log "Backups de conflitos seriam guardados em $BACKUP_ROOT."
+    exit 0
+fi
+
+if [[ -e "$MANIFEST" && ( ! -f "$MANIFEST" || -L "$MANIFEST" ) ]]; then
+    die "Manifesto de instalação inválido: $MANIFEST"
+fi
+
+for directory in "$DEST_ROOT/var/lib/pacman-zfs-be" "$CONTROL_DIR" "$BACKUP_ROOT"; do
+    if [[ -e "$directory" || -L "$directory" ]]; then
+        [[ -d "$directory" && ! -L "$directory" ]] ||
+            die "Diretório de controle inválido ou link simbólico: $directory"
+        if (( ! STAGING )); then
+            [[ "$(stat -c '%u' -- "$directory")" == "0" ]] ||
+                die "Diretório de controle não pertence a root: $directory"
+        fi
+    fi
+done
+
+if [[ -e "$MANIFEST" || -L "$MANIFEST" ]]; then
+    [[ -f "$MANIFEST" && ! -L "$MANIFEST" ]] ||
+        die "Manifesto de instalação inválido: $MANIFEST"
+    if (( ! STAGING )); then
+        [[ "$(stat -c '%u' -- "$MANIFEST")" == "0" ]] ||
+            die "Manifesto de instalação não pertence a root."
+        manifest_mode="$(stat -c '%a' -- "$MANIFEST")"
+        (( (8#$manifest_mode & 0022) == 0 )) ||
+            die "Manifesto permite escrita por grupo/outros."
+    fi
+fi
+
+if [[ -e "$CONTROL_DIR/timers-state.before" || -L "$CONTROL_DIR/timers-state.before" ]]; then
+    [[ -f "$CONTROL_DIR/timers-state.before" && ! -L "$CONTROL_DIR/timers-state.before" ]] ||
+        die "Estado anterior dos timers inválido."
+    if (( ! STAGING )); then
+        [[ "$(stat -c '%u' -- "$CONTROL_DIR/timers-state.before")" == "0" ]] ||
+            die "Estado anterior dos timers não pertence a root."
+        timer_state_mode="$(stat -c '%a' -- "$CONTROL_DIR/timers-state.before")"
+        (( (8#$timer_state_mode & 0022) == 0 )) ||
+            die "Estado anterior dos timers permite escrita por grupo/outros."
+    fi
+fi
+
+if [[ -d "$CONTROL_DIR" ]] && compgen -G "$CONTROL_DIR/rollback.*" >/dev/null; then
+    die "Há um rollback de instalação anterior não concluído em $CONTROL_DIR. Inspecione-o antes de tentar instalar novamente."
+fi
+
+# Reject directory collisions before creating transaction metadata.
+for relative in "${TARGETS[@]}"; do
+    destination="$DEST_ROOT/$relative"
+    if [[ -e "$destination" || -L "$destination" ]]; then
+        [[ -f "$destination" || -L "$destination" ]] ||
+            die "O destino existe e não é arquivo regular nem link: $destination"
+    fi
+done
+
+trap rollback_on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+install -d -m 0700 -- "$CONTROL_DIR"
+install -d -m 0700 -- "$BACKUP_ROOT"
+chmod 0700 "$CONTROL_DIR" "$BACKUP_ROOT"
+
+# Preserve whether the timers were enabled/running before the first install.
+# Repeated installer runs keep the original state rather than overwriting it.
+if (( ! STAGING )) && [[ ! -e "$CONTROL_DIR/timers-state.before" ]]; then
+    TIMER_STATE_CREATED=1
+    timer_state_tmp="$(mktemp "$CONTROL_DIR/timers-state.XXXXXX")"
+    TIMER_STATE_TMP="$timer_state_tmp"
+    for timer in zfs-snapshot-weekly.timer zfs-snapshot-monthly.timer; do
+        enabled=0
+        active=0
+        if systemctl is-enabled --quiet "$timer" 2>/dev/null; then
+            enabled=1
+        fi
+        if systemctl is-active --quiet "$timer" 2>/dev/null; then
+            active=1
+        fi
+        printf '%s %s %s\n' "$timer" "$enabled" "$active" >> "$timer_state_tmp"
+    done
+    chmod 0600 "$timer_state_tmp"
+    mv -f -- "$timer_state_tmp" "$CONTROL_DIR/timers-state.before"
+    TIMER_STATE_TMP=""
+fi
+
+expected_owner=0
+if (( STAGING )); then
+    expected_owner="$EUID"
+fi
+
+needs_backup=0
+for i in "${!SOURCES[@]}"; do
+    destination="$DEST_ROOT/${TARGETS[$i]}"
+    [[ -e "$destination" || -L "$destination" ]] || continue
+
+    current_hash=""
+    current_mode=""
+    current_owner=""
+    if [[ -f "$destination" && ! -L "$destination" ]]; then
+        current_hash="$(file_hash "$destination")"
+        current_mode="$(stat -c '%a' -- "$destination")"
+        current_owner="$(stat -c '%u' -- "$destination")"
+    fi
+    managed_hash="$(previous_hash "${TARGETS[$i]}" || true)"
+
+    # Only a file verifiably installed by an earlier run may be replaced
+    # without a backup. Even an identical pre-existing file is backed up.
+    if [[ -n "$managed_hash" && "$current_hash" == "$managed_hash" ]] &&
+       [[ "$current_mode" == "${MODES[$i]#0}" && "$current_owner" == "$expected_owner" ]]; then
+        continue
+    fi
+    needs_backup=1
+done
+
+if (( needs_backup )); then
+    backup_id="$(date -u +%Y%m%dT%H%M%SZ)"
+    BACKUP_DIR="$(mktemp -d "$BACKUP_ROOT/$backup_id-XXXXXX")"
+    BACKUP_DIR_CREATED=1
+    chmod 0700 "$BACKUP_DIR"
+fi
+
+ROLLBACK_DIR="$(mktemp -d "$CONTROL_DIR/rollback.XXXXXX")"
+chmod 0700 "$ROLLBACK_DIR"
+for i in "${!TARGETS[@]}"; do
+    relative="${TARGETS[$i]}"
+    destination="$DEST_ROOT/$relative"
+    ROLLBACK_TOUCHED[i]=0
+    if [[ -e "$destination" || -L "$destination" ]]; then
+        ROLLBACK_EXISTED[i]=1
+        rollback_path="$ROLLBACK_DIR/$relative"
+        install -d -m 0700 -- "$(dirname -- "$rollback_path")"
+        cp -a -- "$destination" "$rollback_path"
+        sync -f "$rollback_path"
+    else
+        ROLLBACK_EXISTED[i]=0
+    fi
+done
+
+TOUCHED_FILE="$ROLLBACK_DIR/touched.list"
+: > "$TOUCHED_FILE"
+chmod 0600 "$TOUCHED_FILE"
+sync -f "$ROLLBACK_DIR"
+
+TEMPORARY_MANIFEST="$(mktemp "$CONTROL_DIR/managed-files.XXXXXX")"
+
+for i in "${!SOURCES[@]}"; do
+    source_file="${SOURCES[$i]}"
+    relative="${TARGETS[$i]}"
+    destination="$DEST_ROOT/$relative"
+    mode="${MODES[$i]}"
+
+    if [[ -e "$destination" || -L "$destination" ]]; then
+        [[ -f "$destination" || -L "$destination" ]] ||
+            die "O destino existe e não é arquivo: $destination"
+
+        current_hash=""
+        current_mode=""
+        current_owner=""
+        if [[ -f "$destination" && ! -L "$destination" ]]; then
+            current_hash="$(file_hash "$destination")"
+            current_mode="$(stat -c '%a' -- "$destination")"
+            current_owner="$(stat -c '%u' -- "$destination")"
+        fi
+        expected_old="$(previous_hash "$relative" || true)"
+
+        if [[ -n "$BACKUP_DIR" ]] &&
+           { [[ -z "$expected_old" ]] || [[ "$current_hash" != "$expected_old" ]] ||
+             [[ "$current_mode" != "${mode#0}" ]] || [[ "$current_owner" != "$expected_owner" ]]; }; then
+            backup_path="$BACKUP_DIR/$relative"
+            install -d -m 0700 -- "$(dirname -- "$backup_path")"
+            cp -a -- "$destination" "$backup_path"
+            log "Backup criado: /$relative"
+        fi
+    fi
+
+    printf '%s\n' "$relative" >> "$TOUCHED_FILE"
+    sync -f "$TOUCHED_FILE"
+    ROLLBACK_TOUCHED[i]=1
+    if [[ -L "$destination" ]]; then
+        rm -f -- "$destination"
+    fi
+    install -D -m "$mode" -- "$source_file" "$destination"
+    digest="$(file_hash "$destination")"
+    printf '%s %s\n' "$digest" "$relative" >> "$TEMPORARY_MANIFEST"
+done
+
+# The example is installed for reference. The active administrator config is
+# created only when absent and is intentionally excluded from the uninstall manifest.
+if [[ ! -e "$CONFIG_PATH" ]]; then
+    printf '%s\n' "etc/pacman-zfs-be.conf" >> "$TOUCHED_FILE"
+    sync -f "$TOUCHED_FILE"
+    CONFIG_CREATED=1
+    install -D -m 0644 -- "$CONFIG_EXAMPLE" "$CONFIG_PATH"
+    log "Configuração inicial criada: $CONFIG_PATH"
+else
+    log "Configuração existente preservada: $CONFIG_PATH"
+fi
+
+install -d -m 0700 -- "$CONTROL_DIR"
+chmod 0600 "$TEMPORARY_MANIFEST"
+mv -f -- "$TEMPORARY_MANIFEST" "$MANIFEST"
+TEMPORARY_MANIFEST=""
+MANIFEST_COMMITTED=1
+
+if (( ! STAGING )); then
+    systemctl daemon-reload
+    if (( ENABLE_TIMERS )); then
+        systemctl enable --now zfs-snapshot-weekly.timer zfs-snapshot-monthly.timer
+    fi
+fi
+
+log "Instalação concluída."
+log "Manifesto: $MANIFEST"
+if [[ -n "$BACKUP_DIR" ]]; then
+    log "Backups de arquivos preexistentes: $BACKUP_DIR"
+fi
+if (( ! ENABLE_TIMERS )); then
+    log "Timers instalados, mas não habilitados automaticamente."
+    log "Para habilitá-los: sudo systemctl enable --now zfs-snapshot-weekly.timer zfs-snapshot-monthly.timer"
+fi
+log "O desinstalador preserva configuração, estado, relatórios, snapshots e logs."

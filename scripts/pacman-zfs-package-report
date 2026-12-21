@@ -2,15 +2,29 @@
 set -Eeuo pipefail
 umask 027
 
-BASE="/var/log/zfs-pacman"
+# Load shared configuration from the source tree or installed location.
+_PZB_SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+if [[ -r "$_PZB_SCRIPT_DIR/../lib/common.sh" ]]; then
+    # shellcheck source=lib/common.sh
+    source "$_PZB_SCRIPT_DIR/../lib/common.sh"
+elif [[ -r "/usr/local/libexec/pacman-zfs-be-common.sh" ]]; then
+    # shellcheck source=lib/common.sh
+    source "/usr/local/libexec/pacman-zfs-be-common.sh"
+else
+    printf '[pacman-zfs-be] ERRO: biblioteca comum não encontrada.\n' >&2
+    exit 1
+fi
+pacman_zfs_be_load_config || exit 1
+unset _PZB_SCRIPT_DIR
+
+BASE="$REPORT_BASE"
 STATE_DIR="$BASE/state"
 REPORTS="$BASE/transactions"
 MANIFESTS="$BASE/manifests"
 
-BE_STATE_FILE="/var/lib/pacman-zfs-be/current"
+BE_STATE_FILE="$BE_STATE_DIR/current"
 BEFORE="$STATE_DIR/packages.before"
 PENDING="$STATE_DIR/pending"
-ROOT_PARENT="zroot/ROOT"
 
 log() {
     printf '[pacman-zfs-package-report] %s\n' "$*"
@@ -33,7 +47,7 @@ ensure_directories() {
 }
 
 get_packages() {
-    LC_ALL=C /usr/bin/pacman -Q | LC_ALL=C /usr/bin/sort -k1,1
+    LC_ALL=C "$PACMAN_BIN" -Q | LC_ALL=C /usr/bin/sort -k1,1
 }
 
 read_be_state() {
@@ -268,7 +282,7 @@ pre_transaction() {
         die "Já existem artefatos para a transação $id."
 
     local pacman_log
-    pacman_log="$(/usr/bin/pacman-conf LogFile 2>/dev/null || true)"
+    pacman_log="$("$PACMAN_CONF_BIN" LogFile 2>/dev/null || true)"
     [[ -n "$pacman_log" ]] || pacman_log="/var/log/pacman.log"
     [[ -r "$pacman_log" ]] || die "Log do Pacman inacessível: $pacman_log"
 

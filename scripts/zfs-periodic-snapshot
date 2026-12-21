@@ -1,8 +1,21 @@
 #!/usr/bin/bash
 set -Eeuo pipefail
 
-ROOT_PARENT="zroot/ROOT"
-KEEP=1
+# Load shared configuration from the source tree or installed location.
+_PZB_SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+if [[ -r "$_PZB_SCRIPT_DIR/../lib/common.sh" ]]; then
+    # shellcheck source=lib/common.sh
+    source "$_PZB_SCRIPT_DIR/../lib/common.sh"
+elif [[ -r "/usr/local/libexec/pacman-zfs-be-common.sh" ]]; then
+    # shellcheck source=lib/common.sh
+    source "/usr/local/libexec/pacman-zfs-be-common.sh"
+else
+    printf '[pacman-zfs-be] ERRO: biblioteca comum não encontrada.\n' >&2
+    exit 1
+fi
+pacman_zfs_be_load_config || exit 1
+unset _PZB_SCRIPT_DIR
+
 
 KIND="${1:-}"
 MODE="${2:---dry-run}"
@@ -16,19 +29,26 @@ die() {
     exit 1
 }
 
-[[ $EUID -eq 0 ]] || die "Execute como root."
-
 case "$MODE" in
     --dry-run|--apply) ;;
     *) die "Uso: $0 {weekly|monthly} [--dry-run|--apply]" ;;
 esac
 
+# The test flag permits only unprivileged dry-runs. Applying snapshots or
+# destroying ZFS objects still requires root, even when the flag is set.
+if (( EUID != 0 )) &&
+   [[ "$MODE" != "--dry-run" || "${PACMAN_ZFS_BE_TEST_MODE:-0}" != "1" ]]; then
+    die "Execute como root."
+fi
+
 case "$KIND" in
     weekly)
         tag="weekly-$(date +%G-W%V)"
+        KEEP="$KEEP_WEEKLY"
         ;;
     monthly)
         tag="monthly-$(date +%Y-%m)"
+        KEEP="$KEEP_MONTHLY"
         ;;
     *)
         die "Tipo inválido. Use weekly ou monthly."
@@ -74,25 +94,21 @@ else
     fi
 fi
 
-listing="$(zfs list -H -r -t snapshot -o name -s creation "$ROOT_PARENT")" ||
-    die "Não foi possível listar os snapshots."
+# A retenção é independente por Boot Environment: consultar apenas o
+# dataset raiz ativo evita remover o histórico periódico de outros BEs.
+listing="$(zfs list -H -t snapshot -o name -s creation "$root_ds")" ||
+    die "Não foi possível listar os snapshots do dataset ativo."
 
 declare -a snapshots=()
 
 while IFS= read -r snap; do
     [[ -n "$snap" ]] || continue
-
-    case "$KIND" in
-        weekly)
-            [[ "$snap" == *@weekly-* ]] || continue
-            ;;
-        monthly)
-            [[ "$snap" == *@monthly-* ]] || continue
-            ;;
-    esac
-
+    pacman_zfs_be_is_periodic_snapshot_for_dataset "$snap" "$root_ds" "$KIND" ||
+        continue
     snapshots+=("$snap")
 done <<< "$listing"
+
+log "Escopo da retenção: $root_ds."
 
 # Inclui o snapshot virtual na simulação, como o mais recente.
 if [[ "$created" == true ]]; then

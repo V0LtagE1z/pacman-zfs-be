@@ -1,9 +1,21 @@
 #!/usr/bin/bash
 set -uo pipefail
 
-ROOT_PARENT="zroot/ROOT"
-KEEP_BES=10
-KEEP_POST=10
+# Load shared configuration from the source tree or installed location.
+_PZB_SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+if [[ -r "$_PZB_SCRIPT_DIR/../lib/common.sh" ]]; then
+    # shellcheck source=lib/common.sh
+    source "$_PZB_SCRIPT_DIR/../lib/common.sh"
+elif [[ -r "/usr/local/libexec/pacman-zfs-be-common.sh" ]]; then
+    # shellcheck source=lib/common.sh
+    source "/usr/local/libexec/pacman-zfs-be-common.sh"
+else
+    printf '[pacman-zfs-be] ERRO: biblioteca comum não encontrada.\n' >&2
+    exit 1
+fi
+pacman_zfs_be_load_config || exit 1
+unset _PZB_SCRIPT_DIR
+
 MODE="${1:---dry-run}"
 
 log() {
@@ -15,24 +27,29 @@ die() {
     exit 1
 }
 
-[[ $EUID -eq 0 ]] || die "Execute como root."
-
 case "$MODE" in
     --dry-run|--apply) ;;
     *) die "Uso: $0 {--dry-run|--apply}" ;;
 esac
+
+# The test flag permits only unprivileged dry-runs. Destructive apply mode
+# always requires root, even when the flag is set.
+if (( EUID != 0 )) &&
+   [[ "$MODE" != "--dry-run" || "${PACMAN_ZFS_BE_TEST_MODE:-0}" != "1" ]]; then
+    die "Execute como root."
+fi
 
 running_root="$(findmnt --noheadings --output SOURCE --target /)" ||
     die "Não foi possível identificar a raiz ativa."
 
 # Primeiro: Boot Environments automáticos.
 fs_listing="$(zfs list -H -p -r -t filesystem \
-    -o name,creation -s creation "$ROOT_PARENT")" ||
+    -o name -s creation "$ROOT_PARENT")" ||
     die "Falha ao listar Boot Environments."
 
 declare -a bes=()
 
-while IFS=$'\t' read -r name creation; do
+while IFS= read -r name; do
     [[ "$name" == "$ROOT_PARENT"/be-pacman-* ]] || continue
 
     rest="${name#"$ROOT_PARENT"/}"
@@ -103,12 +120,12 @@ fi
 
 # Segundo: snapshots posteriores às transações do pacman.
 snap_listing="$(zfs list -H -p -r -t snapshot \
-    -o name,creation -s creation "$ROOT_PARENT")" ||
+    -o name -s creation "$ROOT_PARENT")" ||
     die "Falha ao listar snapshots."
 
 declare -a post_snaps=()
 
-while IFS=$'\t' read -r snap creation; do
+while IFS= read -r snap; do
     [[ "$snap" == *@post-pacman-* ]] || continue
     post_snaps+=("$snap")
 done <<< "$snap_listing"
