@@ -41,6 +41,35 @@ if bash "$ROOT/scripts/pacman-zfs-be-uninstall" --root "$STALE_ROOT" >/dev/null 
 fi
 [[ -d "$STALE_ROLLBACK" ]] || fail "interrupted rollback directory was altered"
 
+# A symlinked parent inside a staging root must never redirect writes outside it.
+OUTSIDE="$TMP/outside"
+SYMLINK_INSTALL_STAGE="$TMP/symlink-install-root"
+mkdir -p "$OUTSIDE" "$SYMLINK_INSTALL_STAGE"
+ln -s "$OUTSIDE" "$SYMLINK_INSTALL_STAGE/usr"
+if bash "$ROOT/scripts/pacman-zfs-be-install" --root "$SYMLINK_INSTALL_STAGE" >"$TMP/symlink-install-output" 2>&1; then
+    fail "installer followed a symlinked staging ancestor"
+fi
+[[ ! -e "$OUTSIDE/local/libexec/pacman-zfs-be" ]] ||
+    fail "installer wrote outside staging through a symlinked ancestor"
+[[ -L "$SYMLINK_INSTALL_STAGE/usr" ]] ||
+    fail "installer altered the symlinked staging path"
+
+# The uninstaller must apply the same boundary check to manifest destinations.
+SYMLINK_UNINSTALL_STAGE="$TMP/symlink-uninstall-root"
+SYMLINK_UNINSTALL_CONTROL="$SYMLINK_UNINSTALL_STAGE/var/lib/pacman-zfs-be/installer"
+mkdir -p "$SYMLINK_UNINSTALL_CONTROL" "$OUTSIDE/local/bin"
+printf 'outside sentinel\n' > "$OUTSIDE/local/bin/zfs-audit"
+outside_hash="$(sha256sum "$OUTSIDE/local/bin/zfs-audit" | awk '{print $1}')"
+printf '%s  %s\n' "$outside_hash" "usr/local/bin/zfs-audit" > "$SYMLINK_UNINSTALL_CONTROL/managed-files.sha256"
+ln -s "$OUTSIDE" "$SYMLINK_UNINSTALL_STAGE/usr"
+if bash "$ROOT/scripts/pacman-zfs-be-uninstall" --root "$SYMLINK_UNINSTALL_STAGE" >"$TMP/symlink-uninstall-output" 2>&1; then
+    fail "uninstaller followed a symlinked staging ancestor"
+fi
+grep -Fq 'outside sentinel' "$OUTSIDE/local/bin/zfs-audit" ||
+    fail "uninstaller altered a file outside staging through a symlinked ancestor"
+[[ -L "$SYMLINK_UNINSTALL_STAGE/usr" ]] ||
+    fail "uninstaller altered the symlinked staging path"
+
 ROLLBACK_STAGE="$TMP/rollback-root"
 ROLLBACK_HOOK="$ROLLBACK_STAGE/usr/share/libalpm/hooks/00-zfs-be-pre.hook"
 MOCK_BIN="$TMP/mock-bin"
@@ -203,6 +232,7 @@ grep -Fq 'historical transaction report' "$REPORT" ||
 
 printf 'PASS staging mode cannot bypass live-host preflight or write during dry-run\n'
 printf 'PASS installer and uninstaller refuse stale interrupted rollback state\n'
+printf 'PASS installer and uninstaller reject symlinked staging ancestors\n'
 printf 'PASS SIGKILL leaves a durable journal and blocks unsafe retries\n'
 printf 'PASS failed installation rolls back files, restores conflicts, and removes its partial manifest\n'
 printf 'PASS installer places scripts, hooks, documentation, and systemd units at expected paths\n'
