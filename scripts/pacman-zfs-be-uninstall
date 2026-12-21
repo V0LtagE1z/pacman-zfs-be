@@ -52,6 +52,9 @@ if [[ "$DEST_ROOT" != "/" ]]; then
     [[ -d "$DEST_ROOT" ]] || die "Árvore de destino não existe: $DEST_ROOT"
     DEST_ROOT="$(cd -- "$DEST_ROOT" && pwd -P)"
 fi
+if (( STAGING )) && [[ "$DEST_ROOT" == "/" ]]; then
+    die "--root não pode apontar para a raiz real do sistema."
+fi
 
 if (( ! STAGING && EUID != 0 )); then
     die "Execute como root."
