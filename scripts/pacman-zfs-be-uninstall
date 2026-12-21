@@ -4,6 +4,7 @@ umask 077
 
 DEST_ROOT="/"
 STAGING=0
+DRY_RUN=0
 
 log() {
     printf '[pacman-zfs-be-uninstall] %s\n' "$*"
@@ -16,7 +17,7 @@ die() {
 
 usage() {
     cat <<'HELP'
-Uso: sudo pacman-zfs-be-uninstall [--root DIR]
+Uso: sudo pacman-zfs-be-uninstall [--dry-run] [--root DIR]
 
 Remove somente os arquivos gerenciados pelo instalador e cujos checksums ainda
 correspondam à versão instalada. Arquivos alterados localmente são preservados.
@@ -87,7 +88,9 @@ if (( ! STAGING )); then
     mode="$(stat -c '%a' -- "$MANIFEST")"
     [[ "$owner" == "0" ]] || die "Manifesto não pertence a root."
     (( (8#$mode & 0022) == 0 )) || die "Manifesto permite escrita por grupo/outros."
-    command -v systemctl >/dev/null 2>&1 || die "systemctl não encontrado."
+    if (( ! DRY_RUN )); then
+        command -v systemctl >/dev/null 2>&1 || die "systemctl não encontrado."
+    fi
 fi
 command -v sha256sum >/dev/null 2>&1 || die "sha256sum não encontrado."
 
@@ -137,7 +140,7 @@ fi
 
 # Stop a timer only when its unit file still matches the installed manifest.
 # Its pre-install enabled/active state is restored after the unit files return.
-if (( ! STAGING )); then
+if (( ! STAGING && ! DRY_RUN )); then
     for timer in zfs-snapshot-weekly.timer zfs-snapshot-monthly.timer; do
         relative="etc/systemd/system/$timer"
         expected="$(awk -v path="$relative" '$2 == path { print $1; exit }' "$MANIFEST")"
@@ -183,10 +186,21 @@ while read -r expected relative; do
         continue
     fi
 
+    backup="$(latest_backup "$relative" || true)"
+    if (( DRY_RUN )); then
+        if [[ -n "$backup" ]]; then
+            log "Restauraria /$relative a partir de $backup"
+            restored=$((restored + 1))
+        else
+            log "Removeria /$relative"
+        fi
+        removed=$((removed + 1))
+        continue
+    fi
+
     rm -f -- "$destination"
     removed=$((removed + 1))
 
-    backup="$(latest_backup "$relative" || true)"
     if [[ -n "$backup" ]]; then
         restore_parent="$(dirname -- "$destination")"
         if [[ ! -d "$restore_parent" ]]; then
@@ -199,6 +213,11 @@ while read -r expected relative; do
         log "Removido: /$relative"
     fi
 done < "$MANIFEST"
+
+if (( DRY_RUN )); then
+    log "Simulação concluída: $removed arquivo(s) seriam removidos, $restored restaurado(s), $preserved preservado(s). Nenhum arquivo foi alterado."
+    exit 0
+fi
 
 rm -f -- "$MANIFEST" "$TIMER_STATE"
 rmdir -- "$CONTROL_DIR" 2>/dev/null || true
