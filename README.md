@@ -217,10 +217,10 @@ A file-backed vdev is suitable for isolated experiments, not production storage;
 - [x] Add a safe, idempotent installer with backups and a conservative uninstaller that preserves logs and transaction records.
 - [x] Add configuration, retention-scope, and mocked dry-run tests for periodic and BE retention.
 - [x] Add ShellCheck validation target.
-- [ ] Decide project license before publishing.
+- [x] Adopt Apache License 2.0.
 - [x] Run `make check`, `make shellcheck`, and `sudo make integration-zfs`.
 - [x] Validate a real Pacman transaction and pre-transaction Boot Environment recovery through ZFSBootMenu on a disposable CachyOS/ZFS VM.
 
 ## License
 
-No license has been selected yet. Do not assume the repository grants reuse rights until a license is added.
+This project is licensed under the Apache License, Version 2.0. See the [LICENSE](LICENSE) file for the full license text.
