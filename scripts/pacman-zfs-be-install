@@ -382,7 +382,7 @@ if (( ! STAGING )) && [[ ! -e "$CONTROL_DIR/timers-state.before" ]]; then
         if systemctl is-active --quiet "$timer" 2>/dev/null; then
             active=1
         fi
-        printf '%s %s %s\\n' "$timer" "$enabled" "$active" >> "$timer_state_tmp"
+        printf '%s %s %s\n' "$timer" "$enabled" "$active" >> "$timer_state_tmp"
     done
     chmod 0600 "$timer_state_tmp"
     mv -f -- "$timer_state_tmp" "$CONTROL_DIR/timers-state.before"
@@ -479,7 +479,7 @@ for i in "${!SOURCES[@]}"; do
         fi
     fi
 
-    printf '%s\\n' "$relative" >> "$TOUCHED_FILE"
+    printf '%s\n' "$relative" >> "$TOUCHED_FILE"
     sync -f "$TOUCHED_FILE"
     ROLLBACK_TOUCHED[$i]=1
     if [[ -L "$destination" ]]; then
@@ -493,7 +493,7 @@ done
 # The example is installed for reference. The active administrator config is
 # created only when absent and is intentionally excluded from the uninstall manifest.
 if [[ ! -e "$CONFIG_PATH" ]]; then
-    printf '%s\\n' "etc/pacman-zfs-be.conf" >> "$TOUCHED_FILE"
+    printf '%s\n' "etc/pacman-zfs-be.conf" >> "$TOUCHED_FILE"
     sync -f "$TOUCHED_FILE"
     CONFIG_CREATED=1
     install -D -m 0644 -- "$CONFIG_EXAMPLE" "$CONFIG_PATH"
