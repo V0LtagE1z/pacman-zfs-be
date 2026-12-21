@@ -227,6 +227,11 @@ if (( ! STAGING )) && [[ ! -e "$CONTROL_DIR/timers-state.before" ]]; then
     mv -f -- "$timer_state_tmp" "$CONTROL_DIR/timers-state.before"
 fi
 
+expected_owner=0
+if (( STAGING )); then
+    expected_owner="$EUID"
+fi
+
 needs_backup=0
 for i in "${!SOURCES[@]}"; do
     destination="$DEST_ROOT/${TARGETS[$i]}"
@@ -285,7 +290,7 @@ for i in "${!SOURCES[@]}"; do
 
         if [[ -n "$BACKUP_DIR" ]] &&
            { [[ -z "$expected_old" ]] || [[ "$current_hash" != "$expected_old" ]] ||
-             [[ "$current_mode" != "${mode#0}" ]] || [[ "$current_owner" != "0" ]]; }; then
+             [[ "$current_mode" != "${mode#0}" ]] || [[ "$current_owner" != "$expected_owner" ]]; }; then
             backup_path="$BACKUP_DIR/$relative"
             install -d -m 0700 -- "$(dirname -- "$backup_path")"
             cp -a -- "$destination" "$backup_path"
