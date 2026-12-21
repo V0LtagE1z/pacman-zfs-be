@@ -57,6 +57,22 @@ The configuration is sourced as Bash by privileged scripts. It must be a
 regular file owned by root (when running as root) and not writable by group or
 other users. Treat it as trusted administrator-controlled code.
 
+### ZFSBootMenu and writable recovery environments
+
+When `ZBM_INTEGRATION=true`, the installer marks automatic clones with
+`org.zfsbootmenu:active=on` so they remain eligible for the menu. This does
+not, by itself, make the root filesystem writable.
+
+With the traditional mkinitcpio `zfs` hook, the root mount defaults to
+read-only unless the effective kernel command line contains the standalone
+`rw` argument. Configure `rw` in the inherited
+`org.zfsbootmenu:commandline` property on the BE parent (for example,
+`zroot/ROOT`) so newly-created clones receive it. The installer checks the
+active root dataset's effective property and warns when `rw` is absent; it
+does not change ZFSBootMenu or kernel command-line settings automatically.
+After booting a recovery BE, verify both `findmnt -no SOURCE,OPTIONS /`
+and `zpool get readonly <pool>` before relying on write operations.
+
 The test suite sets `PACMAN_ZFS_BE_TEST_MODE=1` to allow non-root execution of
 mocked `--dry-run` cases for the periodic snapshot and BE retention scripts.
 This flag never allows non-root `--apply` operations and is intended only for
@@ -116,7 +132,10 @@ Because both timers use `Persistent=true`, enabling them can trigger a missed
 calendar event. Review this behavior before enabling them on a system where
 immediate catch-up snapshots are undesirable.
 
-The installer also supports staging into an isolated root directory. This is
+The installer also supports staging into an isolated root directory. This
+The installer and uninstaller reject symbolic links in destination parent
+components to prevent paths inside the staging root from escaping into the
+host filesystem. is
 used by the automated installer tests and does not run host ZFS preflight:
 
 ```bash
