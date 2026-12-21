@@ -4,10 +4,10 @@ set -Eeuo pipefail
 # Load shared configuration from the source tree or installed location.
 _PZB_SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 if [[ -r "$_PZB_SCRIPT_DIR/../lib/common.sh" ]]; then
-    # shellcheck source=../lib/common.sh
+    # shellcheck source=lib/common.sh
     source "$_PZB_SCRIPT_DIR/../lib/common.sh"
 elif [[ -r "/usr/local/libexec/pacman-zfs-be-common.sh" ]]; then
-    # shellcheck source=../lib/common.sh
+    # shellcheck source=lib/common.sh
     source "/usr/local/libexec/pacman-zfs-be-common.sh"
 else
     printf '[pacman-zfs-be] ERRO: biblioteca comum não encontrada.\n' >&2
