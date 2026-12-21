@@ -105,7 +105,7 @@ trap cleanup EXIT
 [[ "$1" == "--confirm-file-vdev" && "$#" -eq 1 ]] ||
     fail "confirmação explícita obrigatória; use sudo make integration-zfs"
 
-for cmd in zfs zpool mktemp fallocate awk sort stat sha256sum grep sed head wc sleep cat cp mv chmod chown date tail tr comm join find dirname rm mkdir install; do
+for cmd in zfs zpool mktemp fallocate awk sort stat sha256sum grep sed head wc sleep cat cp cmp mv chmod chown date tail tr comm join find dirname rm mkdir install; do
     require_command "$cmd"
 done
 REAL_ZFS="$(command -v zfs)"
