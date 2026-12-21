@@ -212,30 +212,49 @@ fi
 install -d -m 0700 -- "$CONTROL_DIR"
 install -d -m 0700 -- "$BACKUP_ROOT"
 
+# Preserve whether the timers were enabled/running before the first install.
+# Repeated installer runs keep the original state rather than overwriting it.
+if (( ! STAGING )) && [[ ! -e "$CONTROL_DIR/timers-state.before" ]]; then
+    timer_state_tmp="$(mktemp "$CONTROL_DIR/timers-state.XXXXXX")"
+    for timer in zfs-snapshot-weekly.timer zfs-snapshot-monthly.timer; do
+        enabled=0
+        active=0
+        systemctl is-enabled --quiet "$timer" 2>/dev/null && enabled=1 || true
+        systemctl is-active --quiet "$timer" 2>/dev/null && active=1 || true
+        printf '%s %s %s\\n' "$timer" "$enabled" "$active" >> "$timer_state_tmp"
+    done
+    chmod 0600 "$timer_state_tmp"
+    mv -f -- "$timer_state_tmp" "$CONTROL_DIR/timers-state.before"
+fi
+
 needs_backup=0
 for i in "${!SOURCES[@]}"; do
     destination="$DEST_ROOT/${TARGETS[$i]}"
     [[ -e "$destination" || -L "$destination" ]] || continue
-    if [[ -f "$destination" && ! -L "$destination" ]] &&
-       [[ "$(file_hash "$destination")" == "$(file_hash "${SOURCES[$i]}")" ]] &&
-       [[ "$(stat -c '%a' -- "$destination")" == "$((8#${MODES[$i]}))" ]] &&
-       [[ "$(stat -c '%u' -- "$destination")" == "0" ]]; then
-        continue
-    fi
+
     current_hash=""
+    current_mode=""
+    current_owner=""
     if [[ -f "$destination" && ! -L "$destination" ]]; then
         current_hash="$(file_hash "$destination")"
+        current_mode="$(stat -c '%a' -- "$destination")"
+        current_owner="$(stat -c '%u' -- "$destination")"
     fi
     managed_hash="$(previous_hash "${TARGETS[$i]}" || true)"
-    if [[ -z "$managed_hash" || "$current_hash" != "$managed_hash" ]]; then
-        needs_backup=1
+
+    # Only a file verifiably installed by an earlier run may be replaced
+    # without a backup. Even an identical pre-existing file is backed up.
+    if [[ -n "$managed_hash" && "$current_hash" == "$managed_hash" ]] &&
+       [[ "$current_mode" == "${MODES[$i]#0}" && "$current_owner" == "0" ]]; then
+        continue
     fi
+    needs_backup=1
 done
 
 if (( needs_backup )); then
-    backup_id="$(date -u +%Y%m%dT%H%M%SZ)-$$"
-    BACKUP_DIR="$BACKUP_ROOT/$backup_id"
-    install -d -m 0700 -- "$BACKUP_DIR"
+    backup_id="$(date -u +%Y%m%dT%H%M%SZ)"
+    BACKUP_DIR="$(mktemp -d "$BACKUP_ROOT/$backup_id-XXXXXX")"
+    chmod 0700 "$BACKUP_DIR"
 fi
 
 temporary_manifest="$(mktemp "$CONTROL_DIR/managed-files.XXXXXX")"
@@ -255,26 +274,22 @@ for i in "${!SOURCES[@]}"; do
             die "O destino existe e não é arquivo: $destination"
 
         current_hash=""
+        current_mode=""
+        current_owner=""
         if [[ -f "$destination" && ! -L "$destination" ]]; then
             current_hash="$(file_hash "$destination")"
+            current_mode="$(stat -c '%a' -- "$destination")"
+            current_owner="$(stat -c '%u' -- "$destination")"
         fi
         expected_old="$(previous_hash "$relative" || true)"
-        same_content=0
-        if [[ -f "$destination" && ! -L "$destination" ]] &&
-           [[ "$current_hash" == "$(file_hash "$source_file")" ]] &&
-           [[ "$(stat -c '%a' -- "$destination")" == "$((8#$mode))" ]] &&
-           [[ "$(stat -c '%u' -- "$destination")" == "0" ]]; then
-            same_content=1
-        fi
 
-        if (( ! same_content )); then
-            if [[ -n "$BACKUP_DIR" ]] &&
-               { [[ -z "$expected_old" ]] || [[ "$current_hash" != "$expected_old" ]]; }; then
-                backup_path="$BACKUP_DIR/$relative"
-                install -d -m 0700 -- "$(dirname -- "$backup_path")"
-                cp -a -- "$destination" "$backup_path"
-                log "Backup criado: /$relative"
-            fi
+        if [[ -n "$BACKUP_DIR" ]] &&
+           { [[ -z "$expected_old" ]] || [[ "$current_hash" != "$expected_old" ]] ||
+             [[ "$current_mode" != "${mode#0}" ]] || [[ "$current_owner" != "0" ]]; }; then
+            backup_path="$BACKUP_DIR/$relative"
+            install -d -m 0700 -- "$(dirname -- "$backup_path")"
+            cp -a -- "$destination" "$backup_path"
+            log "Backup criado: /$relative"
         fi
     fi
 
