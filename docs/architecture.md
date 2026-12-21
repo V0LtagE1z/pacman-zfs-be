@@ -81,6 +81,14 @@ part of the managed-file manifest. The installer also records the pre-install
 enabled/active state of the two systemd timers so the uninstaller can restore
 that state.
 
+Before replacing managed paths, the installer snapshots every existing target
+under a private `rollback.*` directory and appends each write intent to
+`touched.list`, syncing the journal before modifying the destination. Normal
+command errors and catchable termination signals before manifest commit invoke
+rollback. A power loss or `SIGKILL` can leave the journal behind; the installer
+and uninstaller then refuse to run until the operator restores each touched
+path from its saved copy, or removes it when no prior copy exists.
+
 The standalone uninstaller removes only files whose checksums still match the
 manifest. It restores the newest backup for a replaced pre-existing file. A
 locally modified file is left in place. Configuration, state markers, package
