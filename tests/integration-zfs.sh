@@ -347,9 +347,8 @@ INTERRUPTED_STATE=()
 mapfile -t INTERRUPTED_STATE < "$WORKDIR/state/current"
 [[ "${#INTERRUPTED_STATE[@]}" -eq 3 ]] || fail "marcador da transação interrompida inválido"
 INTERRUPTED_ID="${INTERRUPTED_STATE[1]}"
-INTERRUPTED_BE="${INTERRUPTED_STATE[2]}"
 "$ROOT/scripts/pacman-zfs-package-report" pre
-# Simulate a crash/aborted transaction: neither post hook is executed.
+# Simulate an interruption after both pre hooks; neither post hook runs.
 RECOVERY_STATE_COPY="$WORKDIR/interrupted-state"
 cp -- "$WORKDIR/state/current" "$RECOVERY_STATE_COPY"
 
