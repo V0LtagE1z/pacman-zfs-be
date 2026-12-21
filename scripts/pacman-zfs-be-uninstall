@@ -79,13 +79,37 @@ file_hash() {
 
 latest_backup() {
     local relative="$1"
+    local -a matches=()
     [[ -d "$BACKUP_ROOT" ]] || return 1
-    find "$BACKUP_ROOT" \( -type f -o -type l \) -path "*/$relative" -print |
-        LC_ALL=C sort -r | head -n 1
+    mapfile -t matches < <(
+        find "$BACKUP_ROOT" \\( -type f -o -type l \\) -path "*/$relative" -print |
+            LC_ALL=C sort -r
+    )
+    ( ${#matches[@]} > 0 ) || return 1
+    printf '%s' "${matches[0]}"
 }
 
-# Stop timers only when the unit files being removed still match the installed
-# manifest. This avoids acting on a locally replaced unit definition.
+declare -A TIMER_WAS_ENABLED=()
+declare -A TIMER_WAS_ACTIVE=()
+TIMER_STATE="$CONTROL_DIR/timers-state.before"
+
+if [[ -f "$TIMER_STATE" && ! -L "$TIMER_STATE" ]]; then
+    while read -r timer enabled active; do
+        case "$timer" in
+            zfs-snapshot-weekly.timer|zfs-snapshot-monthly.timer) ;;
+            *) die "Nome de timer inválido em $TIMER_STATE." ;;
+        esac
+        [[ "$enabled" == "0" || "$enabled" == "1" ]] ||
+            die "Estado de habilitação inválido em $TIMER_STATE."
+        [[ "$active" == "0" || "$active" == "1" ]] ||
+            die "Estado de execução inválido em $TIMER_STATE."
+        TIMER_WAS_ENABLED["$timer"]="$enabled"
+        TIMER_WAS_ACTIVE["$timer"]="$active"
+    done < "$TIMER_STATE"
+fi
+
+# Stop a timer only when its unit file still matches the installed manifest.
+# Its pre-install enabled/active state is restored after the unit files return.
 if (( ! STAGING )); then
     for timer in zfs-snapshot-weekly.timer zfs-snapshot-monthly.timer; do
         relative="etc/systemd/system/$timer"
@@ -93,9 +117,10 @@ if (( ! STAGING )); then
         unit_file="$DEST_ROOT/$relative"
         if [[ -n "$expected" && -f "$unit_file" && ! -L "$unit_file" ]] &&
            [[ "$(file_hash "$unit_file")" == "$expected" ]] &&
-           systemctl is-enabled --quiet "$timer" 2>/dev/null; then
+           { systemctl is-enabled --quiet "$timer" 2>/dev/null ||
+             systemctl is-active --quiet "$timer" 2>/dev/null; }; then
             systemctl disable --now "$timer" ||
-                log "Aviso: não foi possível desabilitar $timer."
+                log "Aviso: não foi possível parar/desabilitar $timer."
         fi
     done
 fi
@@ -145,11 +170,21 @@ while read -r expected relative; do
     fi
 done < "$MANIFEST"
 
-rm -f -- "$MANIFEST"
+rm -f -- "$MANIFEST" "$TIMER_STATE"
 rmdir -- "$CONTROL_DIR" 2>/dev/null || true
 
 if (( ! STAGING )); then
     systemctl daemon-reload
+    for timer in zfs-snapshot-weekly.timer zfs-snapshot-monthly.timer; do
+        if [[ "${TIMER_WAS_ENABLED[$timer]:-0}" == "1" ]]; then
+            systemctl enable "$timer" ||
+                log "Aviso: não foi possível restaurar a habilitação de $timer."
+        fi
+        if [[ "${TIMER_WAS_ACTIVE[$timer]:-0}" == "1" ]]; then
+            systemctl start "$timer" ||
+                log "Aviso: não foi possível restaurar a execução de $timer."
+        fi
+    done
 fi
 
 log "Desinstalação concluída: $removed arquivo(s) removido(s), $restored restaurado(s), $preserved preservado(s)."
