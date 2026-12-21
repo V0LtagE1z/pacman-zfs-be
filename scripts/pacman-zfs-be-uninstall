@@ -1,0 +1,159 @@
+#!/usr/bin/bash
+set -Eeuo pipefail
+umask 077
+
+DEST_ROOT="/"
+STAGING=0
+
+log() {
+    printf '[pacman-zfs-be-uninstall] %s\n' "$*"
+}
+
+die() {
+    log "ERRO: $*" >&2
+    exit 1
+}
+
+usage() {
+    cat <<'HELP'
+Uso: sudo pacman-zfs-be-uninstall [--root DIR]
+
+Remove somente os arquivos gerenciados pelo instalador e cujos checksums ainda
+correspondam à versão instalada. Arquivos alterados localmente são preservados.
+
+Nunca remove:
+  - /etc/pacman-zfs-be.conf
+  - /var/lib/pacman-zfs-be (estado e marcadores de transação)
+  - /var/log/zfs-pacman (relatórios e auditoria)
+  - snapshots, datasets ou Boot Environments ZFS
+  - backups criados durante a instalação
+
+--root DIR permite testar a desinstalação em uma árvore isolada.
+HELP
+}
+
+while (($#)); do
+    case "$1" in
+        --root)
+            (($# >= 2)) || die "--root exige um diretório."
+            DEST_ROOT="$2"
+            STAGING=1
+            shift
+            ;;
+        -h|--help) usage; exit 0 ;;
+        *) die "Opção desconhecida: $1" ;;
+    esac
+    shift
+done
+
+[[ "$DEST_ROOT" == /* ]] || die "--root precisa ser um caminho absoluto."
+[[ "$DEST_ROOT" != *$'\n'* ]] || die "Caminho de destino inválido."
+if [[ "$DEST_ROOT" != "/" ]]; then
+    [[ -d "$DEST_ROOT" ]] || die "Árvore de destino não existe: $DEST_ROOT"
+    DEST_ROOT="$(cd -- "$DEST_ROOT" && pwd -P)"
+fi
+
+if (( ! STAGING && EUID != 0 )); then
+    die "Execute como root."
+fi
+
+CONTROL_DIR="$DEST_ROOT/var/lib/pacman-zfs-be/installer"
+MANIFEST="$CONTROL_DIR/managed-files.sha256"
+BACKUP_ROOT="$DEST_ROOT/var/backups/pacman-zfs-be"
+
+[[ -f "$MANIFEST" && ! -L "$MANIFEST" ]] ||
+    die "Manifesto de instalação não encontrado: $MANIFEST"
+
+if (( ! STAGING )); then
+    owner="$(stat -c '%u' -- "$MANIFEST")"
+    mode="$(stat -c '%a' -- "$MANIFEST")"
+    [[ "$owner" == "0" ]] || die "Manifesto não pertence a root."
+    (( (8#$mode & 0022) == 0 )) || die "Manifesto permite escrita por grupo/outros."
+    command -v systemctl >/dev/null 2>&1 || die "systemctl não encontrado."
+fi
+command -v sha256sum >/dev/null 2>&1 || die "sha256sum não encontrado."
+
+file_hash() {
+    sha256sum -- "$1" | awk '{print $1}'
+}
+
+latest_backup() {
+    local relative="$1"
+    [[ -d "$BACKUP_ROOT" ]] || return 1
+    find "$BACKUP_ROOT" \( -type f -o -type l \) -path "*/$relative" -print |
+        LC_ALL=C sort -r | head -n 1
+}
+
+# Stop timers only when the unit files being removed still match the installed
+# manifest. This avoids acting on a locally replaced unit definition.
+if (( ! STAGING )); then
+    for timer in zfs-snapshot-weekly.timer zfs-snapshot-monthly.timer; do
+        relative="etc/systemd/system/$timer"
+        expected="$(awk -v path="$relative" '$2 == path { print $1; exit }' "$MANIFEST")"
+        unit_file="$DEST_ROOT/$relative"
+        if [[ -n "$expected" && -f "$unit_file" && ! -L "$unit_file" ]] &&
+           [[ "$(file_hash "$unit_file")" == "$expected" ]] &&
+           systemctl is-enabled --quiet "$timer" 2>/dev/null; then
+            systemctl disable --now "$timer" ||
+                log "Aviso: não foi possível desabilitar $timer."
+        fi
+    done
+fi
+
+removed=0
+restored=0
+preserved=0
+
+while read -r expected relative; do
+    [[ "$expected" =~ ^[a-f0-9]{64}$ ]] ||
+        die "Checksum inválido no manifesto."
+    [[ -n "$relative" && "$relative" != /* && "$relative" != *$'\n'* ]] ||
+        die "Caminho inválido no manifesto."
+    case "/$relative/" in
+        *"/../"*) die "Caminho inseguro no manifesto: $relative" ;;
+    esac
+
+    destination="$DEST_ROOT/$relative"
+    if [[ ! -e "$destination" && ! -L "$destination" ]]; then
+        continue
+    fi
+
+    if [[ -L "$destination" || ! -f "$destination" ]]; then
+        log "Preservado (não é arquivo regular): /$relative"
+        preserved=$((preserved + 1))
+        continue
+    fi
+
+    current="$(file_hash "$destination")"
+    if [[ "$current" != "$expected" ]]; then
+        log "Preservado (alterado localmente): /$relative"
+        preserved=$((preserved + 1))
+        continue
+    fi
+
+    rm -f -- "$destination"
+    removed=$((removed + 1))
+
+    backup="$(latest_backup "$relative" || true)"
+    if [[ -n "$backup" ]]; then
+        install -d -m 0755 -- "$(dirname -- "$destination")"
+        cp -a -- "$backup" "$destination"
+        log "Versão anterior restaurada: /$relative"
+        restored=$((restored + 1))
+    else
+        log "Removido: /$relative"
+    fi
+done < "$MANIFEST"
+
+rm -f -- "$MANIFEST"
+rmdir -- "$CONTROL_DIR" 2>/dev/null || true
+
+if (( ! STAGING )); then
+    systemctl daemon-reload
+fi
+
+log "Desinstalação concluída: $removed arquivo(s) removido(s), $restored restaurado(s), $preserved preservado(s)."
+log "Configuração, estado, relatórios, logs e backups foram mantidos."
+if (( preserved > 0 )); then
+    log "Revise os arquivos preservados antes de remover manualmente qualquer dado."
+fi
