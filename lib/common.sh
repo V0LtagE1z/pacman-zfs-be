@@ -160,6 +160,16 @@ pacman_zfs_be_load_config() {
     pacman_zfs_be_valid_absolute_path "$PACMAN_ZFS_PACKAGE_REPORT_BIN" ||
         { pacman_zfs_be_config_error "PACMAN_ZFS_PACKAGE_REPORT_BIN deve ser um caminho absoluto."; return 1; }
 
+    pacman_zfs_be_validate_storage_path "$BE_STATE_DIR" "BE_STATE_DIR" || return 1
+    pacman_zfs_be_validate_storage_path "$REPORT_BASE" "REPORT_BASE" || return 1
+
+    if [[ "$BE_STATE_DIR" == "$REPORT_BASE" ||
+          "$BE_STATE_DIR" == "$REPORT_BASE/"* ||
+          "$REPORT_BASE" == "$BE_STATE_DIR/"* ]]; then
+        pacman_zfs_be_config_error "BE_STATE_DIR e REPORT_BASE não podem ser iguais nem conter um ao outro."
+        return 1
+    fi
+
     pacman_zfs_be_validate_count KEEP_BES || return 1
     pacman_zfs_be_validate_count KEEP_POST || return 1
     pacman_zfs_be_validate_count KEEP_WEEKLY || return 1
