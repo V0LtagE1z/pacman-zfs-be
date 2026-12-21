@@ -466,6 +466,8 @@ done
 # The example is installed for reference. The active administrator config is
 # created only when absent and is intentionally excluded from the uninstall manifest.
 if [[ ! -e "$CONFIG_PATH" ]]; then
+    printf '%s\\n' "etc/pacman-zfs-be.conf" >> "$TOUCHED_FILE"
+    sync -f "$TOUCHED_FILE"
     CONFIG_CREATED=1
     install -D -m 0644 -- "$CONFIG_EXAMPLE" "$CONFIG_PATH"
     log "Configuração inicial criada: $CONFIG_PATH"
