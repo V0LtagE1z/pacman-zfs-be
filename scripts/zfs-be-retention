@@ -1,0 +1,146 @@
+#!/usr/bin/bash
+set -uo pipefail
+
+ROOT_PARENT="zroot/ROOT"
+KEEP_BES=10
+KEEP_POST=10
+MODE="${1:---dry-run}"
+
+log() {
+    printf '[zfs-be-retention] %s\n' "$*"
+}
+
+die() {
+    log "ERRO: $*" >&2
+    exit 1
+}
+
+[[ $EUID -eq 0 ]] || die "Execute como root."
+
+case "$MODE" in
+    --dry-run|--apply) ;;
+    *) die "Uso: $0 {--dry-run|--apply}" ;;
+esac
+
+running_root="$(findmnt --noheadings --output SOURCE --target /)" ||
+    die "Não foi possível identificar a raiz ativa."
+
+# Primeiro: Boot Environments automáticos.
+fs_listing="$(zfs list -H -p -r -t filesystem \
+    -o name,creation -s creation "$ROOT_PARENT")" ||
+    die "Falha ao listar Boot Environments."
+
+declare -a bes=()
+
+while IFS=$'\t' read -r name creation; do
+    [[ "$name" == "$ROOT_PARENT"/be-pacman-* ]] || continue
+
+    rest="${name#"$ROOT_PARENT"/}"
+    [[ "$rest" != */* ]] || continue
+
+    bes+=("$name")
+done <<< "$fs_listing"
+
+excess=$((${#bes[@]} - KEEP_BES))
+
+if (( excess > 0 )); then
+    log "${#bes[@]} ambientes automáticos; limite: $KEEP_BES."
+
+    for be in "${bes[@]}"; do
+        (( excess > 0 )) || break
+
+        if [[ "$be" == "$running_root" ]]; then
+            log "Limpeza interrompida: $be é o ambiente atualmente em uso."
+            break
+        fi
+
+        origin="$(zfs get -H -o value origin "$be")" ||
+            die "Não foi possível consultar a origem de $be."
+
+        # O modo dry-run verifica dependências antes de qualquer remoção.
+        if ! preview="$(zfs destroy -nv "$be" 2>&1)"; then
+            log "Limpeza interrompida: não é seguro remover $be."
+            log "$preview"
+            break
+        fi
+
+        if [[ "$MODE" == "--dry-run" ]]; then
+            log "SIMULAÇÃO: remover $be"
+            printf '%s\n' "$preview"
+        else
+            if ! zfs destroy -v "$be"; then
+                log "Falha ao remover $be. Interrompendo limpeza."
+                break
+            fi
+
+            log "Ambiente removido: $be"
+        fi
+
+        # O clone foi removido. Agora verificamos seu snapshot de origem.
+        if [[ "$origin" != "-" ]] &&
+           zfs list -H -t snapshot -o name "$origin" >/dev/null 2>&1; then
+
+            if zfs destroy -n "$origin" >/dev/null 2>&1; then
+                if [[ "$MODE" == "--dry-run" ]]; then
+                    log "SIMULAÇÃO: remover snapshot de origem $origin"
+                else
+                    if zfs destroy "$origin"; then
+                        log "Snapshot de origem removido: $origin"
+                    else
+                        log "Snapshot de origem preservado: $origin"
+                    fi
+                fi
+            else
+                log "Snapshot de origem preservado por dependência ou hold: $origin"
+            fi
+        fi
+
+        excess=$((excess - 1))
+    done
+else
+    log "${#bes[@]} Boot Environments automáticos; nenhum excedente."
+fi
+
+# Segundo: snapshots posteriores às transações do pacman.
+snap_listing="$(zfs list -H -p -r -t snapshot \
+    -o name,creation -s creation "$ROOT_PARENT")" ||
+    die "Falha ao listar snapshots."
+
+declare -a post_snaps=()
+
+while IFS=$'\t' read -r snap creation; do
+    [[ "$snap" == *@post-pacman-* ]] || continue
+    post_snaps+=("$snap")
+done <<< "$snap_listing"
+
+excess=$((${#post_snaps[@]} - KEEP_POST))
+
+if (( excess > 0 )); then
+    log "${#post_snaps[@]} snapshots pós-transação; limite: $KEEP_POST."
+
+    for snap in "${post_snaps[@]}"; do
+        (( excess > 0 )) || break
+
+        if ! zfs destroy -n "$snap" >/dev/null 2>&1; then
+            log "Limpeza interrompida: snapshot protegido ou com dependências: $snap"
+            break
+        fi
+
+        if [[ "$MODE" == "--dry-run" ]]; then
+            log "SIMULAÇÃO: remover $snap"
+        else
+            if ! zfs destroy "$snap"; then
+                log "Falha ao remover $snap. Interrompendo limpeza."
+                break
+            fi
+
+            log "Snapshot removido: $snap"
+        fi
+
+        excess=$((excess - 1))
+    done
+else
+    log "${#post_snaps[@]} snapshots pós-transação; nenhum excedente."
+fi
+
+log "Retenção concluída em modo $MODE."

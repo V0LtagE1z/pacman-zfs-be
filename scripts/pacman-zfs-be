@@ -1,0 +1,158 @@
+#!/usr/bin/bash
+set -Eeuo pipefail
+umask 077
+
+ROOT_PARENT="zroot/ROOT"
+STATE_DIR="/var/lib/pacman-zfs-be"
+STATE_FILE="${STATE_DIR}/current"
+
+log() {
+    printf '[pacman-zfs-be] %s\n' "$*"
+}
+
+die() {
+    log "ERRO: $*" >&2
+    exit 1
+}
+
+current_root() {
+    findmnt --noheadings --output SOURCE --target /
+}
+
+pre_transaction() {
+    install -d -m 0700 "$STATE_DIR"
+
+    # Preserva o marcador de uma transação anterior interrompida.
+    if [[ -e "$STATE_FILE" ]]; then
+        local stale="${STATE_FILE}.stale.$(date -u +%Y%m%dT%H%M%S)-$$"
+        mv -- "$STATE_FILE" "$stale"
+        log "Marcador anterior preservado em $stale"
+    fi
+
+    local root_ds id snapshot_name be_ds tmp
+    local mountpoint canmount
+
+    root_ds="$(current_root)" ||
+        die "Não foi possível identificar o dataset raiz."
+
+    case "$root_ds" in
+        "$ROOT_PARENT"/*) ;;
+        *) die "Dataset raiz inesperado: $root_ds" ;;
+    esac
+
+    mountpoint="$(zfs get -H -o value mountpoint "$root_ds")"
+    canmount="$(zfs get -H -o value canmount "$root_ds")"
+
+    [[ "$mountpoint" == "/" ]] ||
+        die "O dataset raiz não possui mountpoint=/."
+
+    [[ "$canmount" == "noauto" ]] ||
+        die "O dataset raiz não possui canmount=noauto."
+
+    id="$(date -u +%Y%m%dT%H%M%S)-$$"
+
+    snapshot_name="${root_ds}@pre-pacman-${id}"
+    be_ds="${ROOT_PARENT}/be-pacman-${id}"
+
+    if zfs list -H -t filesystem -o name "$be_ds" >/dev/null 2>&1; then
+        die "O ambiente $be_ds já existe."
+    fi
+
+    log "Criando snapshot anterior: $snapshot_name"
+
+    zfs snapshot "$snapshot_name" ||
+        die "Falha ao criar snapshot anterior."
+
+    log "Criando Boot Environment: $be_ds"
+
+    if ! zfs clone \
+        -o mountpoint=/ \
+        -o canmount=noauto \
+        "$snapshot_name" "$be_ds"; then
+
+        zfs destroy "$snapshot_name" ||
+            log "Não foi possível remover o snapshot incompleto."
+        die "Falha ao criar o Boot Environment."
+    fi
+
+    if ! zfs set \
+        "org.zfsbootmenu:description=Pre-pacman transaction ${id}" \
+        "$be_ds"; then
+
+        zfs destroy -r "$be_ds" ||
+            log "Não foi possível remover o clone incompleto."
+        zfs destroy "$snapshot_name" ||
+            log "Não foi possível remover o snapshot incompleto."
+        die "Falha ao configurar a descrição do ambiente."
+    fi
+
+    tmp="$(mktemp "${STATE_DIR}/current.XXXXXX")"
+
+    printf '%s\n%s\n%s\n' \
+        "$root_ds" "$id" "$be_ds" > "$tmp"
+
+    chmod 0600 "$tmp"
+    mv -f -- "$tmp" "$STATE_FILE"
+
+    log "Boot Environment anterior criado: $be_ds"
+}
+
+post_transaction() {
+    [[ -f "$STATE_FILE" ]] || {
+        log "Marcador não encontrado; nenhuma ação necessária."
+        return 0
+    }
+
+    local -a state=()
+    mapfile -t state < "$STATE_FILE"
+
+    [[ ${#state[@]} -eq 3 ]] ||
+        die "Marcador de transação inválido."
+
+    local root_ds="${state[0]}"
+    local id="${state[1]}"
+    local be_ds="${state[2]}"
+    local running_root post_snapshot
+
+    case "$root_ds" in
+        "$ROOT_PARENT"/*) ;;
+        *) die "Dataset inválido no marcador." ;;
+    esac
+
+    [[ "$id" =~ ^[0-9]{8}T[0-9]{6}-[0-9]+$ ]] ||
+        die "Identificador inválido no marcador."
+
+    [[ "$be_ds" == "${ROOT_PARENT}/be-pacman-${id}" ]] ||
+        die "Boot Environment inválido no marcador."
+
+    running_root="$(current_root)" ||
+        die "Não foi possível identificar a raiz atual."
+
+    [[ "$running_root" == "$root_ds" ]] ||
+        die "O dataset raiz mudou durante a transação."
+
+    post_snapshot="${root_ds}@post-pacman-${id}"
+
+    log "Criando snapshot posterior: $post_snapshot"
+
+    zfs snapshot "$post_snapshot" ||
+        die "Falha ao criar snapshot posterior."
+
+    rm -f -- "$STATE_FILE"
+
+    log "Snapshot posterior criado com sucesso."
+}
+
+[[ $EUID -eq 0 ]] || die "Execute como root."
+
+case "${1:-}" in
+    pre)
+        pre_transaction
+        ;;
+    post)
+        post_transaction
+        ;;
+    *)
+        die "Uso: $0 {pre|post}"
+        ;;
+esac

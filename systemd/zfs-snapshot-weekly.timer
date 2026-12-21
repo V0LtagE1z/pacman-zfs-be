@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly ZFS Snapshot Timer
+
+[Timer]
+OnCalendar=Sun *-*-* 03:00:00
+Persistent=true
+AccuracySec=1min
+Unit=zfs-snapshot-weekly.service
+
+[Install]
+WantedBy=timers.target

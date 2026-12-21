@@ -1,0 +1,14 @@
+# Runtime state and machine-specific data
+/var/
+*.log
+*.sha256
+*.integrity
+*.before
+*.after
+*.incompleta.*
+*.stale.*
+
+# Editor / OS artifacts
+*~
+*.swp
+.DS_Store

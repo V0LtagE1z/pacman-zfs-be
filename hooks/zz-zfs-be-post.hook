@@ -1,0 +1,11 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Package
+Target = *
+
+[Action]
+Description = Criando snapshot ZFS posterior à transação...
+When = PostTransaction
+Exec = /usr/local/libexec/pacman-zfs-be post

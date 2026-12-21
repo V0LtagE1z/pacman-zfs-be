@@ -1,0 +1,133 @@
+#!/usr/bin/bash
+set -Eeuo pipefail
+
+ROOT_PARENT="zroot/ROOT"
+KEEP=1
+
+KIND="${1:-}"
+MODE="${2:---dry-run}"
+
+log() {
+    printf '[zfs-periodic-snapshot] %s\n' "$*"
+}
+
+die() {
+    log "ERRO: $*" >&2
+    exit 1
+}
+
+[[ $EUID -eq 0 ]] || die "Execute como root."
+
+case "$MODE" in
+    --dry-run|--apply) ;;
+    *) die "Uso: $0 {weekly|monthly} [--dry-run|--apply]" ;;
+esac
+
+case "$KIND" in
+    weekly)
+        tag="weekly-$(date +%G-W%V)"
+        ;;
+    monthly)
+        tag="monthly-$(date +%Y-%m)"
+        ;;
+    *)
+        die "Tipo inválido. Use weekly ou monthly."
+        ;;
+esac
+
+root_ds="$(findmnt --noheadings --output SOURCE --target /)" ||
+    die "Não foi possível identificar a raiz ativa."
+
+case "$root_ds" in
+    "$ROOT_PARENT"/*) ;;
+    *) die "A raiz ativa não pertence a $ROOT_PARENT." ;;
+esac
+
+leaf="${root_ds#"$ROOT_PARENT"/}"
+
+[[ -n "$leaf" && "$leaf" != */* ]] ||
+    die "A raiz ativa não é um Boot Environment direto."
+
+mountpoint="$(zfs get -H -o value mountpoint "$root_ds")"
+canmount="$(zfs get -H -o value canmount "$root_ds")"
+
+[[ "$mountpoint" == "/" ]] ||
+    die "Dataset raiz sem mountpoint=/."
+
+[[ "$canmount" == "noauto" ]] ||
+    die "Dataset raiz sem canmount=noauto."
+
+target="${root_ds}@${tag}"
+created=false
+
+if zfs list -H -t snapshot -o name "$target" >/dev/null 2>&1; then
+    log "Snapshot já existe: $target"
+else
+    if [[ "$MODE" == "--dry-run" ]]; then
+        log "SIMULAÇÃO: criar $target"
+        created=true
+    else
+        zfs snapshot "$target" ||
+            die "Falha ao criar $target."
+
+        log "Snapshot criado: $target"
+    fi
+fi
+
+listing="$(zfs list -H -r -t snapshot -o name -s creation "$ROOT_PARENT")" ||
+    die "Não foi possível listar os snapshots."
+
+declare -a snapshots=()
+
+while IFS= read -r snap; do
+    [[ -n "$snap" ]] || continue
+
+    case "$KIND" in
+        weekly)
+            [[ "$snap" == *@weekly-* ]] || continue
+            ;;
+        monthly)
+            [[ "$snap" == *@monthly-* ]] || continue
+            ;;
+    esac
+
+    snapshots+=("$snap")
+done <<< "$listing"
+
+# Inclui o snapshot virtual na simulação, como o mais recente.
+if [[ "$created" == true ]]; then
+    snapshots+=("$target")
+fi
+
+count="${#snapshots[@]}"
+
+log "Snapshots $KIND encontrados: $count; retenção: $KEEP."
+
+if (( count <= KEEP )); then
+    log "Nenhuma limpeza necessária."
+    exit 0
+fi
+
+# Mantém o snapshot mais recente.
+last=$((count - KEEP))
+
+for ((i = 0; i < last; i++)); do
+    old="${snapshots[$i]}"
+
+    if ! zfs destroy -n "$old" >/dev/null 2>&1; then
+        log "Preservando snapshot com dependências ou hold: $old"
+        continue
+    fi
+
+    if [[ "$MODE" == "--dry-run" ]]; then
+        log "SIMULAÇÃO: remover $old"
+    else
+        if zfs destroy "$old"; then
+            log "Snapshot antigo removido: $old"
+        else
+            log "Falha ao remover $old; preservando."
+        fi
+    fi
+done
+
+log "Rotina $KIND concluída em modo $MODE."

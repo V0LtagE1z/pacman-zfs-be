@@ -1,0 +1,12 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Package
+Target = *
+
+[Action]
+Description = Criando Boot Environment ZFS anterior à transação...
+When = PreTransaction
+Exec = /usr/local/libexec/pacman-zfs-be pre
+AbortOnFail

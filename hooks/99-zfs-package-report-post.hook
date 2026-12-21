@@ -1,0 +1,12 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Package
+Target = *
+
+[Action]
+Description = Gerando relatorio de alteracoes dos pacotes...
+When = PostTransaction
+Depends = bash
+Exec = /usr/local/bin/pacman-zfs-package-report post

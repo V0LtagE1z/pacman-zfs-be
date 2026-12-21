@@ -1,0 +1,8 @@
+[Unit]
+Description=Weekly ZFS Boot Environment Snapshot
+Requires=zfs.target
+After=zfs.target local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/zfs-periodic-snapshot weekly --apply

@@ -1,0 +1,11 @@
+[Unit]
+Description=Monthly ZFS Snapshot Timer
+
+[Timer]
+OnCalendar=*-*-01 03:30:00
+Persistent=true
+AccuracySec=1min
+Unit=zfs-snapshot-monthly.service
+
+[Install]
+WantedBy=timers.target
