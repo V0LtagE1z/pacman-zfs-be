@@ -29,7 +29,7 @@
 ## Review items before portability work
 
 1. Replace hard-coded `zroot/ROOT` assumptions with validated configuration; do not simply remove the guard.
-2. Decide whether periodic snapshot pruning should operate only on the active root dataset or on a deliberately-defined dataset set. The current recursive search can encounter matching snapshots on descendants.
+2. Decide whether the current per-active-BE periodic retention model is the desired long-term policy, or whether a configurable explicit dataset set is needed.
 3. Make package-manager paths and package-manager integration explicit. The current reporter uses Pacman/ALPM and is not reusable as-is with apt/dpkg.
 4. Define behavior for systems without ZFSBootMenu; the current clone description property is a ZFSBootMenu convention.
 5. Test interrupted transactions, a transaction that aborts, failed post hooks, rotated/truncated Pacman logs, rollback booting into an older BE, and holds/clones that block deletion.
@@ -60,6 +60,6 @@ the scripts fully portable without machine-specific testing.
    configuration without overwriting an administrator's existing file.
 2. The reporter and audit executable paths must agree with the installer's
    destination layout.
-3. Periodic snapshot retention still searches recursively below
-   `ROOT_PARENT`. The shared `KEEP_WEEKLY` and `KEEP_MONTHLY` settings do
-   not imply per-Boot-Environment retention. This must be reviewed separately.
+3. The periodic snapshot script can use `PACMAN_ZFS_BE_TEST_MODE=1` only for
+   unprivileged `--dry-run` execution in tests. The flag never permits an
+   unprivileged `--apply` operation.

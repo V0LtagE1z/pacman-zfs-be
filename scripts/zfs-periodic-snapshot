@@ -29,12 +29,17 @@ die() {
     exit 1
 }
 
-[[ $EUID -eq 0 ]] || die "Execute como root."
-
 case "$MODE" in
     --dry-run|--apply) ;;
     *) die "Uso: $0 {weekly|monthly} [--dry-run|--apply]" ;;
 esac
+
+# The test flag permits only unprivileged dry-runs. Applying snapshots or
+# destroying ZFS objects still requires root, even when the flag is set.
+if (( EUID != 0 )) &&
+   [[ "$MODE" != "--dry-run" || "${PACMAN_ZFS_BE_TEST_MODE:-0}" != "1" ]]; then
+    die "Execute como root."
+fi
 
 case "$KIND" in
     weekly)

@@ -30,7 +30,7 @@ pacman_zfs_be_validate_count() {
 }
 
 pacman_zfs_be_load_config() {
-    local config_file="${1:-/etc/pacman-zfs-be.conf}"
+    local config_file="${1:-${PACMAN_ZFS_BE_CONFIG_FILE:-/etc/pacman-zfs-be.conf}}"
     local owner mode component
     local -a root_components=()
 

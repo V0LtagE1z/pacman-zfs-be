@@ -6,7 +6,7 @@ A set of Bash utilities and ALPM hooks for ZFS Boot Environment snapshots around
 
 The files in this repository were recovered from a working CachyOS installation. This first baseline intentionally preserves the existing implementation rather than silently refactoring it. It is a starting point for review, testing, configuration work, and packaging.
 
-> **Warning:** Do not run an installer from this repository yet. No installer is included in this baseline. The scripts currently contain machine-specific assumptions, especially `ROOT_PARENT="zroot/ROOT"`.
+> **Warning:** Do not run an installer from this repository yet. No installer is included in this baseline. The default configuration preserves machine-specific values such as `ROOT_PARENT="zroot/ROOT"`; adjust the configuration before using another layout.
 
 ## Components
 
@@ -35,7 +35,9 @@ The two pre-transaction hooks use `AbortOnFail`. The post-transaction hooks do n
 
 ## Configuration
 
-The scripts load `/etc/pacman-zfs-be.conf`. Start from
+The scripts load `/etc/pacman-zfs-be.conf` by default. For isolated testing,
+`PACMAN_ZFS_BE_CONFIG_FILE` can point to a separate configuration file; the same
+ownership and permission checks still apply. Start from
 `config/pacman-zfs-be.conf.example`; its defaults preserve the recovered
 CachyOS installation.
 
@@ -63,7 +65,7 @@ Linux package-manager abstraction.
 - The active root dataset is expected to have `mountpoint=/` and
   `canmount=noauto`.
 - Weekly/monthly snapshots currently use `KEEP=1`; BE and post-transaction retention currently use `KEEP_BES=10` and `KEEP_POST=10`.
-- The periodic snapshot script searches recursively below `zroot/ROOT` for matching weekly/monthly snapshot names. This behavior needs review before general use on systems with additional datasets or independently-created snapshots.
+- Weekly/monthly retention is scoped to the exact active root Boot Environment dataset; snapshots on sibling BEs, descendant datasets, or manually named snapshots are not candidates.
 - The scripts snapshot the root/Boot Environment datasets; they do not automatically snapshot separately-mounted datasets such as `/home`, `/var/log`, or package caches.
 
 These are documented observations, not promises of portability. Test on a disposable pool or VM before adapting this code to another system.
@@ -87,7 +89,8 @@ Both timers use `Persistent=true`.
 - [ ] Move settings into a root-owned configuration file.
 - [ ] Add preflight checks for pool, dataset layout, tools, and ZFSBootMenu metadata expectations.
 - [ ] Add a safe, idempotent installer with backups and an uninstall path that preserves logs and transaction records.
-- [ ] Add tests (including dry-run behavior) and ShellCheck validation.
+- [x] Add configuration, retention-scope, and mocked periodic dry-run tests.
+- [x] Add ShellCheck validation target.
 - [ ] Decide project license before publishing.
 - [ ] Test on a disposable ZFS system before tagging a release.
 
