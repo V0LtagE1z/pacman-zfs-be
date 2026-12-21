@@ -48,7 +48,9 @@ the ZFSBootMenu integration toggle.
 
 The configuration file is sourced as Bash by privileged scripts. The loader
 rejects symlinks, non-regular files, files not owned by root when running as
-root, and files writable by group or other users. It is trusted administrator
+root, and files writable by group or other users. Runtime storage paths must be
+dedicated and non-overlapping; shared system directories, symlinked ancestors,
+and group/other-writable ancestors are rejected. It is trusted administrator
 input, not a data-only format.
 
 The original values for `ROOT_PARENT`, state locations, retention limits, and
