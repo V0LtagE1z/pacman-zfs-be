@@ -84,7 +84,8 @@ done
 [[ -x "$ROOT/scripts/pacman-zfs-be" && -f "$ROOT/lib/common.sh" ]] ||
     fail "execute o teste a partir de uma árvore válida do repositório"
 
-if zpool list -H -o name | grep -Fxq "$POOL"; then
+EXISTING_POOLS="$(zpool list -H -o name)" || fail "não foi possível listar pools importados; abortando por segurança"
+if grep -Fxq "$POOL" <<< "$EXISTING_POOLS"; then
     fail "já existe um pool chamado $POOL; nada será alterado"
 fi
 
