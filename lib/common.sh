@@ -29,7 +29,8 @@ pacman_zfs_be_validate_count() {
 
 pacman_zfs_be_load_config() {
     local config_file="${1:-/etc/pacman-zfs-be.conf}"
-    local owner mode
+    local owner mode component
+    local -a root_components=()
 
     # Defaults preserve the recovered CachyOS configuration.
     ROOT_PARENT="zroot/ROOT"
@@ -73,6 +74,12 @@ pacman_zfs_be_load_config() {
 
     [[ "$ROOT_PARENT" =~ ^[A-Za-z0-9_.:-]+(/[A-Za-z0-9_.:-]+)*$ ]] ||
         { pacman_zfs_be_config_error "ROOT_PARENT inválido: $ROOT_PARENT"; return 1; }
+
+    IFS='/' read -r -a root_components <<< "$ROOT_PARENT"
+    for component in "${root_components[@]}"; do
+        [[ "$component" != "." && "$component" != ".." ]] ||
+            { pacman_zfs_be_config_error "ROOT_PARENT contém um componente inválido: $component"; return 1; }
+    done
 
     pacman_zfs_be_valid_absolute_path "$BE_STATE_DIR" ||
         { pacman_zfs_be_config_error "BE_STATE_DIR deve ser um caminho absoluto válido."; return 1; }
