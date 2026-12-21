@@ -319,6 +319,10 @@ if [[ -e "$CONTROL_DIR/timers-state.before" || -L "$CONTROL_DIR/timers-state.bef
     fi
 fi
 
+if [[ -d "$CONTROL_DIR" ]] && compgen -G "$CONTROL_DIR/rollback.*" >/dev/null; then
+    die "Há um rollback de instalação anterior não concluído em $CONTROL_DIR. Inspecione-o antes de tentar instalar novamente."
+fi
+
 # Reject directory collisions before creating transaction metadata.
 for relative in "${TARGETS[@]}"; do
     destination="$DEST_ROOT/$relative"
