@@ -30,6 +30,51 @@ if bash "$ROOT/scripts/pacman-zfs-be-install" --dry-run --root "$TMP/not-created
 fi
 [[ ! -e "$TMP/not-created" ]] || fail "staging dry-run created its target directory"
 
+ROLLBACK_STAGE="$TMP/rollback-root"
+ROLLBACK_HOOK="$ROLLBACK_STAGE/usr/share/libalpm/hooks/00-zfs-be-pre.hook"
+MOCK_BIN="$TMP/mock-bin"
+mkdir -p "$(dirname -- "$ROLLBACK_HOOK")" "$MOCK_BIN"
+printf 'original hook before failed install\n' > "$ROLLBACK_HOOK"
+
+cat > "$MOCK_BIN/install" <<'MOCK_INSTALL'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+if [[ "${1:-}" == "-D" ]]; then
+    count=0
+    if [[ -f "$MOCK_INSTALL_COUNT" ]]; then
+        read -r count < "$MOCK_INSTALL_COUNT"
+    fi
+    count=$((count + 1))
+    printf '%s\n' "$count" > "$MOCK_INSTALL_COUNT"
+    if (( count == MOCK_INSTALL_FAIL_AT )); then
+        exit 93
+    fi
+fi
+exec /usr/bin/install "$@"
+MOCK_INSTALL
+chmod 0755 "$MOCK_BIN/install"
+
+if env \
+    PATH="$MOCK_BIN:$PATH" \
+    MOCK_INSTALL_COUNT="$TMP/install-count" \
+    MOCK_INSTALL_FAIL_AT=9 \
+    bash "$ROOT/scripts/pacman-zfs-be-install" --root "$ROLLBACK_STAGE" \
+    > "$TMP/rollback-output" 2>&1; then
+    fail "installer unexpectedly succeeded when a managed-file copy failed"
+fi
+
+grep -Fq 'original hook before failed install' "$ROLLBACK_HOOK" ||
+    fail "failed installation did not restore the pre-existing hook"
+[[ ! -e "$ROLLBACK_STAGE/usr/local/libexec/pacman-zfs-be-common.sh" ]] ||
+    fail "failed installation left a newly-created common library"
+[[ ! -e "$ROLLBACK_STAGE/usr/local/libexec/pacman-zfs-be" ]] ||
+    fail "failed installation left a newly-created BE executable"
+[[ ! -e "$ROLLBACK_STAGE/var/lib/pacman-zfs-be/installer/managed-files.sha256" ]] ||
+    fail "failed installation left a committed manifest"
+rollback_backup_files="$(find "$ROLLBACK_STAGE/var/backups/pacman-zfs-be" -type f | wc -l)"
+[[ "$rollback_backup_files" -eq 0 ]] ||
+    fail "failed installation left temporary conflict backups"
+
 mkdir -p "$(dirname -- "$HOOK")" "$(dirname -- "$CONFIG")"
 printf 'pre-existing local hook\n' > "$HOOK"
 printf 'ADMIN_CONFIG_SENTINEL=true\n' > "$CONFIG"
@@ -103,6 +148,7 @@ grep -Fq 'historical transaction report' "$REPORT" ||
     fail "installation backups were removed"
 
 printf 'PASS staging mode cannot bypass live-host preflight or write during dry-run\n'
+printf 'PASS failed installation rolls back files, restores conflicts, and removes its partial manifest\n'
 printf 'PASS installer places scripts, hooks, documentation, and systemd units at expected paths\n'
 printf 'PASS existing administrator configuration is never overwritten\n'
 printf 'PASS conflicting files are backed up and repeated installation is idempotent\n'
