@@ -39,7 +39,7 @@ pre_transaction() {
     # Preserva o marcador de uma transação anterior interrompida.
     if [[ -e "$STATE_FILE" ]]; then
         local stale
-        stale="${STATE_FILE}.stale.$(date -u +%Y%m%dT%H%M%S)-$"
+        stale="${STATE_FILE}.stale.$(date -u +%Y%m%dT%H%M%S)-$$"
         mv -- "$STATE_FILE" "$stale"
         log "Marcador anterior preservado em $stale"
     fi
