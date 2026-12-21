@@ -19,7 +19,7 @@ die() {
 
 usage() {
     cat <<'HELP'
-Uso: sudo ./scripts/pacman-zfs-be-install [opções]
+Uso: sudo bash ./scripts/pacman-zfs-be-install [opções]
 
 Opções:
   --dry-run          Executa o preflight e mostra as ações, sem gravar arquivos.
@@ -65,6 +65,9 @@ fi
 
 if (( ENABLE_TIMERS && STAGING )); then
     die "--enable-timers não pode ser usado com --root."
+fi
+if (( ENABLE_TIMERS && DRY_RUN )); then
+    die "--enable-timers não pode ser usado com --dry-run."
 fi
 
 if (( ! STAGING && ! DRY_RUN && EUID != 0 )); then
