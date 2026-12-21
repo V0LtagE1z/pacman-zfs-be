@@ -145,7 +145,7 @@ if (( ! STAGING )); then
         [[ -x "$binary" ]] || die "Executável configurado não encontrado: $binary"
     done
 
-    for command_name in zfs findmnt systemctl sha256sum stat install cp awk; do
+    for command_name in zfs findmnt systemctl sha256sum stat install cp awk sync; do
         command -v "$command_name" >/dev/null 2>&1 ||
             die "Dependência obrigatória não encontrada: $command_name"
     done
@@ -409,10 +409,16 @@ for i in "${!TARGETS[@]}"; do
         rollback_path="$ROLLBACK_DIR/$relative"
         install -d -m 0700 -- "$(dirname -- "$rollback_path")"
         cp -a -- "$destination" "$rollback_path"
+        sync -f "$rollback_path"
     else
         ROLLBACK_EXISTED[$i]=0
     fi
 done
+
+TOUCHED_FILE="$ROLLBACK_DIR/touched.list"
+: > "$TOUCHED_FILE"
+chmod 0600 "$TOUCHED_FILE"
+sync -f "$ROLLBACK_DIR"
 
 TEMPORARY_MANIFEST="$(mktemp "$CONTROL_DIR/managed-files.XXXXXX")"
 
@@ -446,6 +452,8 @@ for i in "${!SOURCES[@]}"; do
         fi
     fi
 
+    printf '%s\\n' "$relative" >> "$TOUCHED_FILE"
+    sync -f "$TOUCHED_FILE"
     ROLLBACK_TOUCHED[$i]=1
     if [[ -L "$destination" ]]; then
         rm -f -- "$destination"
