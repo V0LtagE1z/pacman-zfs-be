@@ -203,7 +203,7 @@ grep -Fq 'historical transaction report' "$REPORT" ||
 
 printf 'PASS staging mode cannot bypass live-host preflight or write during dry-run\n'
 printf 'PASS installer and uninstaller refuse stale interrupted rollback state\n'
-printf 'PASS SIGKILL leaves a durable journal and blocks unsafe retries\\n'
+printf 'PASS SIGKILL leaves a durable journal and blocks unsafe retries\n'
 printf 'PASS failed installation rolls back files, restores conflicts, and removes its partial manifest\n'
 printf 'PASS installer places scripts, hooks, documentation, and systemd units at expected paths\n'
 printf 'PASS existing administrator configuration is never overwritten\n'
