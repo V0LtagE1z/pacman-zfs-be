@@ -132,7 +132,7 @@ run_install() {
 }
 
 run_uninstall() {
-    bash "$ROOT/scripts/pacman-zfs-be-uninstall" --root "$STAGE"
+    bash "$ROOT/scripts/pacman-zfs-be-uninstall" --root "$STAGE" "$@"
 }
 
 run_install
@@ -171,6 +171,12 @@ printf 'historical transaction report\n' > "$REPORT"
 printf '# administrator modification\n' > "$AUDIT"
 chmod 0755 "$AUDIT"
 
+run_uninstall --dry-run
+[[ -f "$STAGE/var/lib/pacman-zfs-be/installer/managed-files.sha256" ]] ||
+    fail "uninstaller dry-run removed the manifest"
+[[ -x "$STAGE/usr/local/libexec/pacman-zfs-be" ]] ||
+    fail "uninstaller dry-run removed an installed executable"
+
 run_uninstall
 
 grep -Fq 'pre-existing local hook' "$HOOK" ||
@@ -202,5 +208,6 @@ printf 'PASS failed installation rolls back files, restores conflicts, and remov
 printf 'PASS installer places scripts, hooks, documentation, and systemd units at expected paths\n'
 printf 'PASS existing administrator configuration is never overwritten\n'
 printf 'PASS conflicting files are backed up and repeated installation is idempotent\n'
+printf 'PASS uninstaller dry-run previews actions without changing files\\n'
 printf 'PASS uninstaller restores pre-existing files and preserves locally modified files\n'
 printf 'PASS transaction state, reports, logs, and backups survive uninstallation\n'
