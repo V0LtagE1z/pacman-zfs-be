@@ -133,10 +133,10 @@ calendar event. Review this behavior before enabling them on a system where
 immediate catch-up snapshots are undesirable.
 
 The installer also supports staging into an isolated root directory. This
+is used by the automated installer tests and does not run host ZFS preflight.
 The installer and uninstaller reject symbolic links in destination parent
 components to prevent paths inside the staging root from escaping into the
-host filesystem. is
-used by the automated installer tests and does not run host ZFS preflight:
+host filesystem:
 
 ```bash
 bash ./scripts/pacman-zfs-be-install --root /tmp/pacman-zfs-be-root
