@@ -188,6 +188,73 @@ BACKUP_ROOT="$DEST_ROOT/var/backups/pacman-zfs-be"
 MANIFEST="$CONTROL_DIR/managed-files.sha256"
 OLD_MANIFEST="$MANIFEST"
 BACKUP_DIR=""
+ROLLBACK_DIR=""
+TEMPORARY_MANIFEST=""
+TIMER_STATE_TMP=""
+BACKUP_DIR_CREATED=0
+TIMER_STATE_CREATED=0
+CONFIG_CREATED=0
+MANIFEST_COMMITTED=0
+declare -a ROLLBACK_EXISTED=()
+declare -a ROLLBACK_TOUCHED=()
+
+rollback_on_exit() {
+    local status=$?
+    trap - EXIT INT TERM
+
+    if (( status != 0 && MANIFEST_COMMITTED == 0 )); then
+        log "Falha antes da conclusão; revertendo os arquivos alterados."
+
+        for ((i = ${#TARGETS[@]} - 1; i >= 0; i--)); do
+            [[ "${ROLLBACK_TOUCHED[$i]:-0}" == "1" ]] || continue
+            destination="$DEST_ROOT/${TARGETS[$i]}"
+
+            if [[ "${ROLLBACK_EXISTED[$i]:-0}" == "1" ]]; then
+                rollback_file="$ROLLBACK_DIR/${TARGETS[$i]}"
+                if [[ -e "$destination" || -L "$destination" ]]; then
+                    rm -f -- "$destination" ||
+                        log "ERRO ao remover arquivo parcial: $destination"
+                fi
+                if [[ -e "$rollback_file" || -L "$rollback_file" ]]; then
+                    restore_parent="$(dirname -- "$destination")"
+                    if [[ ! -d "$restore_parent" ]]; then
+                        install -d -m 0755 -- "$restore_parent" ||
+                            log "ERRO ao recriar diretório: $restore_parent"
+                    fi
+                    cp -a -- "$rollback_file" "$destination" ||
+                        log "ERRO ao restaurar: $destination"
+                fi
+            elif [[ -f "$destination" || -L "$destination" ]]; then
+                rm -f -- "$destination" ||
+                    log "ERRO ao remover arquivo criado parcialmente: $destination"
+            fi
+        done
+
+        if (( CONFIG_CREATED )) && [[ -f "$CONFIG_PATH" ]]; then
+            rm -f -- "$CONFIG_PATH" ||
+                log "ERRO ao remover a configuração inicial criada pela instalação."
+        fi
+        if (( TIMER_STATE_CREATED )); then
+            rm -f -- "$CONTROL_DIR/timers-state.before" ||
+                log "ERRO ao remover o estado parcial dos timers."
+        fi
+        if [[ -n "$TIMER_STATE_TMP" ]]; then
+            rm -f -- "$TIMER_STATE_TMP" || true
+        fi
+        if (( BACKUP_DIR_CREATED )) && [[ -n "$BACKUP_DIR" ]]; then
+            rm -rf -- "$BACKUP_DIR" ||
+                log "ERRO ao remover o diretório temporário de backups: $BACKUP_DIR"
+        fi
+    fi
+
+    if [[ -n "$TEMPORARY_MANIFEST" ]]; then
+        rm -f -- "$TEMPORARY_MANIFEST" || true
+    fi
+    if [[ -n "$ROLLBACK_DIR" ]]; then
+        rm -rf -- "$ROLLBACK_DIR" || true
+    fi
+    return "$status"
+}
 
 previous_hash() {
     local relative="$1"
@@ -252,6 +319,19 @@ if [[ -e "$CONTROL_DIR/timers-state.before" || -L "$CONTROL_DIR/timers-state.bef
     fi
 fi
 
+# Reject directory collisions before creating transaction metadata.
+for relative in "${TARGETS[@]}"; do
+    destination="$DEST_ROOT/$relative"
+    if [[ -e "$destination" || -L "$destination" ]]; then
+        [[ -f "$destination" || -L "$destination" ]] ||
+            die "O destino existe e não é arquivo regular nem link: $destination"
+    fi
+done
+
+trap rollback_on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 install -d -m 0700 -- "$CONTROL_DIR"
 install -d -m 0700 -- "$BACKUP_ROOT"
 chmod 0700 "$CONTROL_DIR" "$BACKUP_ROOT"
@@ -259,7 +339,9 @@ chmod 0700 "$CONTROL_DIR" "$BACKUP_ROOT"
 # Preserve whether the timers were enabled/running before the first install.
 # Repeated installer runs keep the original state rather than overwriting it.
 if (( ! STAGING )) && [[ ! -e "$CONTROL_DIR/timers-state.before" ]]; then
+    TIMER_STATE_CREATED=1
     timer_state_tmp="$(mktemp "$CONTROL_DIR/timers-state.XXXXXX")"
+    TIMER_STATE_TMP="$timer_state_tmp"
     for timer in zfs-snapshot-weekly.timer zfs-snapshot-monthly.timer; do
         enabled=0
         active=0
@@ -273,6 +355,7 @@ if (( ! STAGING )) && [[ ! -e "$CONTROL_DIR/timers-state.before" ]]; then
     done
     chmod 0600 "$timer_state_tmp"
     mv -f -- "$timer_state_tmp" "$CONTROL_DIR/timers-state.before"
+    TIMER_STATE_TMP=""
 fi
 
 expected_owner=0
@@ -307,14 +390,27 @@ done
 if (( needs_backup )); then
     backup_id="$(date -u +%Y%m%dT%H%M%SZ)"
     BACKUP_DIR="$(mktemp -d "$BACKUP_ROOT/$backup_id-XXXXXX")"
+    BACKUP_DIR_CREATED=1
     chmod 0700 "$BACKUP_DIR"
 fi
 
-temporary_manifest="$(mktemp "$CONTROL_DIR/managed-files.XXXXXX")"
-cleanup() {
-    [[ -z "$temporary_manifest" ]] || rm -f -- "$temporary_manifest"
-}
-trap cleanup EXIT
+ROLLBACK_DIR="$(mktemp -d "$CONTROL_DIR/rollback.XXXXXX")"
+chmod 0700 "$ROLLBACK_DIR"
+for i in "${!TARGETS[@]}"; do
+    relative="${TARGETS[$i]}"
+    destination="$DEST_ROOT/$relative"
+    ROLLBACK_TOUCHED[$i]=0
+    if [[ -e "$destination" || -L "$destination" ]]; then
+        ROLLBACK_EXISTED[$i]=1
+        rollback_path="$ROLLBACK_DIR/$relative"
+        install -d -m 0700 -- "$(dirname -- "$rollback_path")"
+        cp -a -- "$destination" "$rollback_path"
+    else
+        ROLLBACK_EXISTED[$i]=0
+    fi
+done
+
+TEMPORARY_MANIFEST="$(mktemp "$CONTROL_DIR/managed-files.XXXXXX")"
 
 for i in "${!SOURCES[@]}"; do
     source_file="${SOURCES[$i]}"
@@ -346,17 +442,19 @@ for i in "${!SOURCES[@]}"; do
         fi
     fi
 
+    ROLLBACK_TOUCHED[$i]=1
     if [[ -L "$destination" ]]; then
         rm -f -- "$destination"
     fi
     install -D -m "$mode" -- "$source_file" "$destination"
     digest="$(file_hash "$destination")"
-    printf '%s %s\n' "$digest" "$relative" >> "$temporary_manifest"
+    printf '%s %s\n' "$digest" "$relative" >> "$TEMPORARY_MANIFEST"
 done
 
 # The example is installed for reference. The active administrator config is
 # created only when absent and is intentionally excluded from the uninstall manifest.
 if [[ ! -e "$CONFIG_PATH" ]]; then
+    CONFIG_CREATED=1
     install -D -m 0644 -- "$CONFIG_EXAMPLE" "$CONFIG_PATH"
     log "Configuração inicial criada: $CONFIG_PATH"
 else
@@ -364,9 +462,10 @@ else
 fi
 
 install -d -m 0700 -- "$CONTROL_DIR"
-chmod 0600 "$temporary_manifest"
-mv -f -- "$temporary_manifest" "$MANIFEST"
-temporary_manifest=""
+chmod 0600 "$TEMPORARY_MANIFEST"
+mv -f -- "$TEMPORARY_MANIFEST" "$MANIFEST"
+TEMPORARY_MANIFEST=""
+MANIFEST_COMMITTED=1
 
 if (( ENABLE_TIMERS )); then
     systemctl daemon-reload
