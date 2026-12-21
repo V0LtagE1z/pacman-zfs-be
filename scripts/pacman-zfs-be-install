@@ -184,8 +184,7 @@ if (( ! STAGING )); then
         die "O dataset raiz precisa ter canmount=noauto (atual: $root_canmount)."
 
     if [[ "$ZBM_INTEGRATION" == "true" ]]; then
-        log "ZBM_INTEGRATION=true: os clones receberão org.zfsbootmenu:description."
-        log "Confirme que o ZFSBootMenu usado neste sistema reconhece essa propriedade."
+        log "ZBM_INTEGRATION=true: os clones receberão org.zfsbootmenu:active=on para permanecer visíveis no menu."
     else
         log "Integração com ZFSBootMenu desativada na configuração."
     fi

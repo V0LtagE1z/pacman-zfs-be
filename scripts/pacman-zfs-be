@@ -92,14 +92,14 @@ pre_transaction() {
 
     if [[ "$ZBM_INTEGRATION" == "true" ]]; then
         if ! zfs set \
-            "org.zfsbootmenu:description=Pre-pacman transaction ${id}" \
+            "org.zfsbootmenu:active=on" \
             "$be_ds"; then
 
             zfs destroy -r "$be_ds" ||
                 log "Não foi possível remover o clone incompleto."
             zfs destroy "$snapshot_name" ||
                 log "Não foi possível remover o snapshot incompleto."
-            die "Falha ao configurar a descrição do ambiente ZFSBootMenu."
+            die "Falha ao marcar o ambiente como visível no menu do ZFSBootMenu."
         fi
     fi
 

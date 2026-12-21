@@ -31,7 +31,7 @@
 1. Exercise a non-default `ROOT_PARENT` on a disposable ZFS system and audit for any remaining machine-specific dataset assumptions.
 2. Decide whether the current per-active-BE periodic retention model is the desired long-term policy, or whether a configurable explicit dataset set is needed.
 3. Make package-manager paths and package-manager integration explicit. The current reporter uses Pacman/ALPM and is not reusable as-is with apt/dpkg.
-4. Define behavior for systems without ZFSBootMenu; the current clone description property is a ZFSBootMenu convention.
+4. Confirm behavior for systems without ZFSBootMenu. When integration is enabled, clones receive the supported `org.zfsbootmenu:active=on` property so they remain eligible for the menu even if `off` would otherwise be inherited.
 5. Test interrupted transactions, a transaction that aborts, failed post hooks, rotated/truncated Pacman logs, rollback booting into an older BE, and holds/clones that block deletion.
 6. Consider locking around standalone/manual invocations. Pacman itself serializes package transactions, but scripts may also be run manually.
 7. Keep logs, state files, package manifests, and per-machine snapshots out of the Git repository.
@@ -65,9 +65,10 @@ configuration before writing files. It checks that the ZFS root parent exists,
 that the active root dataset is a direct child with `mountpoint=/` and
 `canmount=noauto`, and that configured Pacman executables and required
 system commands are available. It does not create or destroy snapshots during
-installation. ZFSBootMenu integration is controlled by `ZBM_INTEGRATION`;
-when enabled, the installer reports the expected user-property convention for
-the administrator to confirm against the installed ZFSBootMenu build.
+installation. ZFSBootMenu integration is controlled by `ZBM_INTEGRATION`. When enabled,
+automatic clones receive the documented `org.zfsbootmenu:active=on` property.
+ZFSBootMenu uses this property to control Boot Environment visibility; setting
+it locally to `on` prevents an inherited `off` value from hiding a rollback BE.
 
 Files at managed destinations are backed up before replacement unless their
 checksums and ownership/mode prove that they are unchanged files from a prior

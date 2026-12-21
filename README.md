@@ -48,8 +48,8 @@ The configuration controls:
 - `ROOT_PARENT`: parent dataset containing root Boot Environments.
 - `BE_STATE_DIR` and `REPORT_BASE`: runtime state and audit storage paths.
 - `KEEP_BES`, `KEEP_POST`, `KEEP_WEEKLY`, and `KEEP_MONTHLY`: retention limits.
-- `ZBM_INTEGRATION`: whether pre-transaction clones receive the
-  `org.zfsbootmenu:description` property.
+- `ZBM_INTEGRATION`: when true, marks automatic clones with the supported
+  `org.zfsbootmenu:active=on` property to keep them eligible for the ZFSBootMenu list.
 - `PACMAN_BIN` and `PACMAN_CONF_BIN`: Pacman executable paths.
 - `PACMAN_ZFS_PACKAGE_REPORT_BIN`: installed reporter path used by the audit tool.
 
@@ -178,7 +178,7 @@ Both timers use `Persistent=true`.
 - [x] Centralize runtime configuration and validation.
 - [ ] Review hard-coded dataset and path assumptions.
 - [x] Move settings into a root-owned configuration file.
-- [x] Add preflight checks for the imported pool, dataset layout, and required tools; document the ZFSBootMenu property expectation.
+- [x] Add preflight checks for the imported pool, dataset layout, and required tools; use the documented ZFSBootMenu visibility property.
 - [x] Add a safe, idempotent installer with backups and a conservative uninstaller that preserves logs and transaction records.
 - [x] Add configuration, retention-scope, and mocked dry-run tests for periodic and BE retention.
 - [x] Add ShellCheck validation target.
