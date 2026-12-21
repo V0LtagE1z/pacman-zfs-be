@@ -263,8 +263,12 @@ if (( ! STAGING )) && [[ ! -e "$CONTROL_DIR/timers-state.before" ]]; then
     for timer in zfs-snapshot-weekly.timer zfs-snapshot-monthly.timer; do
         enabled=0
         active=0
-        systemctl is-enabled --quiet "$timer" 2>/dev/null && enabled=1 || true
-        systemctl is-active --quiet "$timer" 2>/dev/null && active=1 || true
+        if systemctl is-enabled --quiet "$timer" 2>/dev/null; then
+            enabled=1
+        fi
+        if systemctl is-active --quiet "$timer" 2>/dev/null; then
+            active=1
+        fi
         printf '%s %s %s\\n' "$timer" "$enabled" "$active" >> "$timer_state_tmp"
     done
     chmod 0600 "$timer_state_tmp"
