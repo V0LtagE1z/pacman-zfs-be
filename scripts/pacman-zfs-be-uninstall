@@ -75,6 +75,10 @@ for directory in "$DEST_ROOT/var/lib/pacman-zfs-be" "$CONTROL_DIR" "$BACKUP_ROOT
     fi
 done
 
+if [[ -d "$CONTROL_DIR" ]] && compgen -G "$CONTROL_DIR/rollback.*" >/dev/null; then
+    die "Há um rollback de instalação não concluído em $CONTROL_DIR. Inspecione-o antes de desinstalar."
+fi
+
 [[ -f "$MANIFEST" && ! -L "$MANIFEST" ]] ||
     die "Manifesto de instalação não encontrado: $MANIFEST"
 
