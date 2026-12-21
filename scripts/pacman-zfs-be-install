@@ -246,6 +246,9 @@ if [[ -e "$CONTROL_DIR/timers-state.before" || -L "$CONTROL_DIR/timers-state.bef
     if (( ! STAGING )); then
         [[ "$(stat -c '%u' -- "$CONTROL_DIR/timers-state.before")" == "0" ]] ||
             die "Estado anterior dos timers não pertence a root."
+        timer_state_mode="$(stat -c '%a' -- "$CONTROL_DIR/timers-state.before")"
+        (( (8#$timer_state_mode & 0022) == 0 )) ||
+            die "Estado anterior dos timers permite escrita por grupo/outros."
     fi
 fi
 
