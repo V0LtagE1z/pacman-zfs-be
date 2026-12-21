@@ -129,3 +129,11 @@ pacman_zfs_be_is_periodic_snapshot_for_dataset() {
             ;;
     esac
 }
+
+
+# ZFS initramfs hooks commonly default to a read-only root unless the
+# kernel command line contains a standalone "rw" token.
+pacman_zfs_be_kcl_has_rw() {
+    local commandline="${1:-}"
+    [[ "$commandline" =~ (^|[[:space:]])rw([[:space:]]|$) ]]
+}
