@@ -105,3 +105,25 @@ pacman_zfs_be_load_config() {
             ;;
     esac
 }
+
+# Return success only for weekly/monthly snapshots belonging to one exact
+# Boot Environment dataset. This also protects callers fed recursive listings.
+pacman_zfs_be_is_periodic_snapshot_for_dataset() {
+    local snapshot="${1:-}"
+    local dataset="${2:-}"
+    local kind="${3:-}"
+
+    [[ -n "$snapshot" && -n "$dataset" ]] || return 1
+
+    case "$kind" in
+        weekly)
+            [[ "$snapshot" == "${dataset}"@weekly-* ]]
+            ;;
+        monthly)
+            [[ "$snapshot" == "${dataset}"@monthly-* ]]
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
