@@ -61,6 +61,17 @@ CONTROL_DIR="$DEST_ROOT/var/lib/pacman-zfs-be/installer"
 MANIFEST="$CONTROL_DIR/managed-files.sha256"
 BACKUP_ROOT="$DEST_ROOT/var/backups/pacman-zfs-be"
 
+for directory in "$DEST_ROOT/var/lib/pacman-zfs-be" "$CONTROL_DIR" "$BACKUP_ROOT"; do
+    if [[ -e "$directory" || -L "$directory" ]]; then
+        [[ -d "$directory" && ! -L "$directory" ]] ||
+            die "Diretório de controle inválido ou link simbólico: $directory"
+        if (( ! STAGING )); then
+            [[ "$(stat -c '%u' -- "$directory")" == "0" ]] ||
+                die "Diretório de controle não pertence a root: $directory"
+        fi
+    fi
+done
+
 [[ -f "$MANIFEST" && ! -L "$MANIFEST" ]] ||
     die "Manifesto de instalação não encontrado: $MANIFEST"
 
@@ -93,7 +104,16 @@ declare -A TIMER_WAS_ENABLED=()
 declare -A TIMER_WAS_ACTIVE=()
 TIMER_STATE="$CONTROL_DIR/timers-state.before"
 
-if [[ -f "$TIMER_STATE" && ! -L "$TIMER_STATE" ]]; then
+if [[ -e "$TIMER_STATE" || -L "$TIMER_STATE" ]]; then
+    [[ -f "$TIMER_STATE" && ! -L "$TIMER_STATE" ]] ||
+        die "Estado anterior dos timers inválido."
+    if (( ! STAGING )); then
+        [[ "$(stat -c '%u' -- "$TIMER_STATE")" == "0" ]] ||
+            die "Estado anterior dos timers não pertence a root."
+        timer_state_mode="$(stat -c '%a' -- "$TIMER_STATE")"
+        (( (8#$timer_state_mode & 0022) == 0 )) ||
+            die "Estado anterior dos timers permite escrita por grupo/outros."
+    fi
     while read -r timer enabled active; do
         case "$timer" in
             zfs-snapshot-weekly.timer|zfs-snapshot-monthly.timer) ;;
@@ -120,7 +140,7 @@ if (( ! STAGING )); then
            { systemctl is-enabled --quiet "$timer" 2>/dev/null ||
              systemctl is-active --quiet "$timer" 2>/dev/null; }; then
             systemctl disable --now "$timer" ||
-                log "Aviso: não foi possível parar/desabilitar $timer."
+                die "Não foi possível parar/desabilitar $timer; desinstalação interrompida."
         fi
     done
 fi
