@@ -3,6 +3,7 @@
 # This file is sourced as Bash by privileged scripts. Keep it root-owned
 # and not writable by group or other users (recommended mode: 0644).
 # Defaults below preserve the recovered CachyOS installation.
+# BE_STATE_DIR and REPORT_BASE must be dedicated, non-overlapping directories.
 
 ROOT_PARENT="zroot/ROOT"
 BE_STATE_DIR="/var/lib/pacman-zfs-be"
