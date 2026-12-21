@@ -82,6 +82,13 @@ part of the managed-file manifest. The installer also records the pre-install
 enabled/active state of the two systemd timers so the uninstaller can restore
 that state.
 
+For writable recovery boots with the traditional mkinitcpio `zfs` hook, the
+effective `org.zfsbootmenu:commandline` must contain a standalone `rw`
+argument. The installer reports a warning if the active root's effective
+property lacks it; it does not rewrite boot configuration. The local
+`org.zfsbootmenu:active=on` clone property controls menu eligibility, not
+mount mode.
+
 Before replacing managed paths, the installer snapshots every existing target
 under a private `rollback.*` directory and appends each write intent to
 `touched.list`, syncing the journal before modifying the destination. Normal
@@ -98,7 +105,9 @@ Environments, and backups are intentionally outside the uninstall scope.
 
 The `--root DIR` mode stages installation or tests uninstallation in an
 isolated filesystem tree. It deliberately skips host ZFS and systemd checks
-and must not be confused with a real host preflight.
+and must not be confused with a real host preflight. Both tools reject
+symbolic links in destination parent components so an intermediate link
+cannot redirect operations outside the staging root.
 
 ## Configuration-related review items
 
