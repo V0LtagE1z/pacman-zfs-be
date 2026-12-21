@@ -284,7 +284,7 @@ for i in "${!SOURCES[@]}"; do
     # Only a file verifiably installed by an earlier run may be replaced
     # without a backup. Even an identical pre-existing file is backed up.
     if [[ -n "$managed_hash" && "$current_hash" == "$managed_hash" ]] &&
-       [[ "$current_mode" == "${MODES[$i]#0}" && "$current_owner" == "0" ]]; then
+       [[ "$current_mode" == "${MODES[$i]#0}" && "$current_owner" == "$expected_owner" ]]; then
         continue
     fi
     needs_backup=1
