@@ -18,6 +18,18 @@ fail() {
     exit 1
 }
 
+
+if bash "$ROOT/scripts/pacman-zfs-be-install" --root / >/dev/null 2>&1; then
+    fail "installer accepted --root / and bypassed host preflight"
+fi
+if bash "$ROOT/scripts/pacman-zfs-be-uninstall" --root / >/dev/null 2>&1; then
+    fail "uninstaller accepted --root /"
+fi
+if bash "$ROOT/scripts/pacman-zfs-be-install" --dry-run --root "$TMP/not-created" >/dev/null 2>&1; then
+    fail "staging dry-run unexpectedly accepted a missing root"
+fi
+[[ ! -e "$TMP/not-created" ]] || fail "staging dry-run created its target directory"
+
 mkdir -p "$(dirname -- "$HOOK")" "$(dirname -- "$CONFIG")"
 printf 'pre-existing local hook\n' > "$HOOK"
 printf 'ADMIN_CONFIG_SENTINEL=true\n' > "$CONFIG"
@@ -88,6 +100,7 @@ grep -Fq 'historical transaction report' "$REPORT" ||
 [[ -d "$BACKUPS" ]] ||
     fail "installation backups were removed"
 
+printf 'PASS staging mode cannot bypass live-host preflight or write during dry-run\n'
 printf 'PASS installer places scripts, hooks, documentation, and systemd units at expected paths\n'
 printf 'PASS existing administrator configuration is never overwritten\n'
 printf 'PASS conflicting files are backed up and repeated installation is idempotent\n'
