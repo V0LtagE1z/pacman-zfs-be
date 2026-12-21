@@ -1,5 +1,7 @@
 #!/usr/bin/bash
 # Shared configuration and validation for pacman-zfs-be.
+# These globals are intentionally consumed by scripts sourcing this library.
+# shellcheck disable=SC2034
 
 pacman_zfs_be_config_error() {
     printf '[pacman-zfs-be] ERRO: %s\n' "$*" >&2

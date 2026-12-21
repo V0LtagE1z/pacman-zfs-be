@@ -115,12 +115,12 @@ fi
 
 # Segundo: snapshots posteriores às transações do pacman.
 snap_listing="$(zfs list -H -p -r -t snapshot \
-    -o name,creation -s creation "$ROOT_PARENT")" ||
+    -o name -s creation "$ROOT_PARENT")" ||
     die "Falha ao listar snapshots."
 
 declare -a post_snaps=()
 
-while IFS=$'\t' read -r snap creation; do
+while IFS= read -r snap; do
     [[ "$snap" == *@post-pacman-* ]] || continue
     post_snaps+=("$snap")
 done <<< "$snap_listing"
