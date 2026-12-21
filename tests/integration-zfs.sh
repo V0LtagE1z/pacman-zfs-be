@@ -8,6 +8,7 @@ POOL_CREATED=0
 POOL_CREATE_ATTEMPTED=0
 POOL_GUID=""
 WORKDIR=""
+REAL_ZFS=""
 
 log() { printf '[integration-zfs] %s\n' "$*"; }
 fail() { log "FAIL: $*" >&2; exit 1; }
@@ -32,6 +33,33 @@ expect_property() {
     local actual
     actual="$(zfs get -H -o value "$1" "$2")"
     [[ "$actual" == "$3" ]] || fail "$2: $1 esperado '$3', recebido '$actual'"
+}
+
+count_be_datasets() {
+    zfs list -H -r -t filesystem -o name "$ROOT_PARENT" |
+        awk -v p="$ROOT_PARENT/be-pacman-" 'index($0, p) == 1 { n++ } END { print n + 0 }'
+}
+
+count_pre_snapshots() {
+    zfs list -H -t snapshot -o name "$DEFAULT_BE" |
+        awk -v p="$DEFAULT_BE@pre-pacman-" 'index($0, p) == 1 { n++ } END { print n + 0 }'
+}
+
+cleanup_test_transaction() {
+    local id="$1"
+    local clone="$ROOT_PARENT/be-pacman-$id"
+    local pre="$DEFAULT_BE@pre-pacman-$id"
+    local post="$DEFAULT_BE@post-pacman-$id"
+
+    if has_object filesystem "$clone"; then
+        zfs destroy -r "$clone"
+    fi
+    if has_object snapshot "$post"; then
+        zfs destroy "$post"
+    fi
+    if has_object snapshot "$pre"; then
+        zfs destroy "$pre"
+    fi
 }
 
 cleanup() {
@@ -77,9 +105,10 @@ trap cleanup EXIT
 [[ "$1" == "--confirm-file-vdev" && "$#" -eq 1 ]] ||
     fail "confirmação explícita obrigatória; use sudo make integration-zfs"
 
-for cmd in zfs zpool mktemp fallocate awk sort stat sha256sum grep sed head wc sleep cat cp mv chmod chown date tail tr comm join find dirname rm mkdir install; do
+for cmd in zfs zpool mktemp fallocate awk sort stat sha256sum grep sed head wc sleep cat cp cmp mv chmod chown date tail tr comm join find dirname rm mkdir install; do
     require_command "$cmd"
 done
+REAL_ZFS="$(command -v zfs)"
 
 [[ -x "$ROOT/scripts/pacman-zfs-be" && -f "$ROOT/lib/common.sh" ]] ||
     fail "execute o teste a partir de uma árvore válida do repositório"
@@ -130,7 +159,25 @@ set -Eeuo pipefail
 [[ "$1" == "LogFile" && "$#" -eq 1 ]] || exit 2
 printf '%s\n' "$PACMAN_ZFS_BE_TEST_PACMAN_LOG"
 MOCK_PACMAN_CONF
-chmod 0700 "$BIN/findmnt" "$BIN/pacman" "$BIN/pacman-conf"
+cat > "$BIN/zfs" <<'MOCK_ZFS'
+#!/usr/bin/bash
+set -Eeuo pipefail
+
+if [[ "${PACMAN_ZFS_BE_TEST_FAIL:-}" == "clone" && "${1:-}" == "clone" ]]; then
+    exit 97
+fi
+if [[ "${PACMAN_ZFS_BE_TEST_FAIL:-}" == "zbm-set" &&
+      "${1:-}" == "set" && "${2:-}" == "org.zfsbootmenu:active=on" ]]; then
+    exit 98
+fi
+if [[ "${PACMAN_ZFS_BE_TEST_FAIL:-}" == "post-snapshot" &&
+      "${1:-}" == "snapshot" && "${2:-}" == *@post-pacman-* ]]; then
+    exit 99
+fi
+
+exec "$PACMAN_ZFS_BE_TEST_REAL_ZFS" "$@"
+MOCK_ZFS
+chmod 0700 "$BIN/findmnt" "$BIN/pacman" "$BIN/pacman-conf" "$BIN/zfs"
 
 {
     printf 'ROOT_PARENT="%s"\n' "$ROOT_PARENT"
@@ -148,7 +195,27 @@ export PACMAN_ZFS_BE_CONFIG_FILE="$CONFIG"
 export PACMAN_ZFS_BE_TEST_ACTIVE_ROOT="$DEFAULT_BE"
 export PACMAN_ZFS_BE_TEST_PACKAGES="$PACKAGES"
 export PACMAN_ZFS_BE_TEST_PACMAN_LOG="$PACMAN_LOG"
+export PACMAN_ZFS_BE_TEST_REAL_ZFS="$REAL_ZFS"
 export PATH="$BIN:$PATH"
+
+log "Testando rollback de falhas nos hooks ZFS de pré-transação."
+BASE_BE_COUNT="$(count_be_datasets)"
+BASE_PRE_COUNT="$(count_pre_snapshots)"
+
+if PACMAN_ZFS_BE_TEST_FAIL=clone "$ROOT/scripts/pacman-zfs-be" pre > "$WORKDIR/clone-failure.log" 2>&1; then
+    fail "falha injetada em zfs clone não interrompeu o hook pre"
+fi
+[[ ! -e "$WORKDIR/state/current" ]] || fail "falha de clone deixou marcador de transação"
+[[ "$(count_be_datasets)" == "$BASE_BE_COUNT" ]] || fail "falha de clone deixou um Boot Environment"
+[[ "$(count_pre_snapshots)" == "$BASE_PRE_COUNT" ]] || fail "falha de clone deixou snapshot pre"
+
+if PACMAN_ZFS_BE_TEST_FAIL=zbm-set "$ROOT/scripts/pacman-zfs-be" pre > "$WORKDIR/zbm-set-failure.log" 2>&1; then
+    fail "falha injetada ao definir a propriedade ZBM não interrompeu o hook pre"
+fi
+[[ ! -e "$WORKDIR/state/current" ]] || fail "falha da propriedade ZBM deixou marcador de transação"
+[[ "$(count_be_datasets)" == "$BASE_BE_COUNT" ]] || fail "falha da propriedade ZBM deixou um Boot Environment"
+[[ "$(count_pre_snapshots)" == "$BASE_PRE_COUNT" ]] || fail "falha da propriedade ZBM deixou snapshot pre"
+log "PASS rollback de falhas em clone e propriedade ZBM"
 
 # Seed two old BEs. A second clone of origin 1 must keep that origin snapshot alive.
 OLD_BE_1="$ROOT_PARENT/be-pacman-20000101T000001-1"
@@ -197,6 +264,15 @@ printf '%s\n' \
     '[ALPM] installed newpkg (0.1)' \
     '[ALPM] removed obsolete (3.0)' >> "$PACMAN_LOG"
 "$ROOT/scripts/pacman-zfs-package-report" post
+
+if PACMAN_ZFS_BE_TEST_FAIL=post-snapshot "$ROOT/scripts/pacman-zfs-be" post > "$WORKDIR/post-snapshot-failure.log" 2>&1; then
+    fail "falha injetada ao criar snapshot post não foi propagada"
+fi
+[[ -f "$WORKDIR/state/current" ]] || fail "falha no hook post removeu o marcador de transação"
+if has_object snapshot "$POST_SNAPSHOT"; then
+    fail "falha injetada criou inesperadamente o snapshot post"
+fi
+
 "$ROOT/scripts/pacman-zfs-be" post
 expect_present snapshot "$POST_SNAPSHOT"
 [[ ! -e "$WORKDIR/state/current" ]] || fail "marcador de transação não foi removido"
@@ -216,6 +292,94 @@ AUDIT_OUTPUT="$("$ROOT/scripts/zfs-audit" show "$TRANSACTION_ID" 2>&1)" || {
 }
 grep -Fq 'Estado da integridade: VALIDA' <<< "$AUDIT_OUTPUT" || fail "auditoria não confirmou integridade"
 log "PASS transação, propriedade ZBM, relatório ALPM e auditoria íntegra"
+log "PASS falha do hook post preserva o marcador e permite repetição"
+
+run_log_discontinuity_test() {
+    local mode="$1"
+    local -a state=()
+    local id report ops
+
+    printf '%s\n' 'alpha 1.1' 'beta 2.0' 'newpkg 0.1' > "$PACKAGES"
+    # Guarantee that a later truncation makes the file smaller than the saved cursor.
+    printf '%0100d\n' 0 >> "$PACMAN_LOG"
+
+    "$ROOT/scripts/pacman-zfs-be" pre
+    mapfile -t state < "$WORKDIR/state/current"
+    [[ "${#state[@]}" -eq 3 ]] || fail "marcador inválido no teste de log $mode"
+    id="${state[1]}"
+
+    "$ROOT/scripts/pacman-zfs-package-report" pre
+
+    case "$mode" in
+        rotation)
+            mv -- "$PACMAN_LOG" "$PACMAN_LOG.rotated-$id"
+            printf '%s\n' '[ALPM] upgraded alpha (1.1 -> 1.2)' > "$PACMAN_LOG"
+            ;;
+        truncation)
+            : > "$PACMAN_LOG"
+            printf '%s\n' '[ALPM] upgraded alpha (1.1 -> 1.2)' >> "$PACMAN_LOG"
+            ;;
+        *)
+            fail "modo desconhecido no teste de log: $mode"
+            ;;
+    esac
+
+    "$ROOT/scripts/pacman-zfs-package-report" post
+    report="$WORKDIR/reports/transactions/$id.txt"
+    ops="$WORKDIR/reports/transactions/$id.alpm.log"
+
+    grep -Fq 'Estado da captura: INCOMPLETO: arquivo rotacionado, substituído ou truncado.' "$report" ||
+        fail "o relatório não sinalizou log $mode como incompleto"
+    [[ ! -s "$ops" ]] || fail "eventos ALPM foram associados incorretamente após $mode"
+    "$ROOT/scripts/zfs-audit" verify "$id"
+    "$ROOT/scripts/pacman-zfs-be" post
+    cleanup_test_transaction "$id"
+    log "PASS detecção de log $mode sem atribuir eventos ao cursor incorreto"
+}
+
+log "Testando descontinuidade do pacman.log."
+run_log_discontinuity_test rotation
+run_log_discontinuity_test truncation
+
+log "Testando recuperação após interrupção entre hooks pre e post."
+INTERRUPTED_STATE=()
+"$ROOT/scripts/pacman-zfs-be" pre
+mapfile -t INTERRUPTED_STATE < "$WORKDIR/state/current"
+[[ "${#INTERRUPTED_STATE[@]}" -eq 3 ]] || fail "marcador da transação interrompida inválido"
+INTERRUPTED_ID="${INTERRUPTED_STATE[1]}"
+"$ROOT/scripts/pacman-zfs-package-report" pre
+# Simulate an interruption after both pre hooks; neither post hook runs.
+RECOVERY_STATE_COPY="$WORKDIR/interrupted-state"
+cp -- "$WORKDIR/state/current" "$RECOVERY_STATE_COPY"
+
+"$ROOT/scripts/pacman-zfs-be" pre
+RECOVERY_STATE=()
+mapfile -t RECOVERY_STATE < "$WORKDIR/state/current"
+[[ "${#RECOVERY_STATE[@]}" -eq 3 ]] || fail "marcador da transação de recuperação inválido"
+RECOVERY_ID="${RECOVERY_STATE[1]}"
+
+STALE_MARKER="$(find "$WORKDIR/state" -maxdepth 1 -type f -name 'current.stale.*' -print -quit)"
+[[ -n "$STALE_MARKER" ]] || fail "marcador da transação interrompida não foi preservado"
+cmp -s "$RECOVERY_STATE_COPY" "$STALE_MARKER" || fail "marcador stale não corresponde à transação interrompida"
+
+"$ROOT/scripts/pacman-zfs-package-report" pre
+INCOMPLETE_REPORT="$WORKDIR/reports/transactions/$INTERRUPTED_ID.incompleta.txt"
+INCOMPLETE_BEFORE="$WORKDIR/reports/manifests/$INTERRUPTED_ID.incompleta.before"
+INCOMPLETE_META="$WORKDIR/reports/transactions/$INTERRUPTED_ID.incompleta.meta"
+[[ -f "$INCOMPLETE_REPORT" ]] || fail "interrupção não foi arquivada como relatório incompleto"
+[[ -f "$INCOMPLETE_BEFORE" ]] || fail "manifesto anterior da interrupção não foi preservado"
+[[ -f "$INCOMPLETE_META" ]] || fail "metadados pendentes da interrupção não foram preservados"
+grep -Fq "ID: $INTERRUPTED_ID" "$INCOMPLETE_REPORT" ||
+    fail "relatório incompleto aponta para uma transação diferente"
+
+printf '%s\n' 'alpha 1.2' 'beta 2.0' 'newpkg 0.1' > "$PACKAGES"
+printf '%s\n' '[ALPM] upgraded alpha (1.1 -> 1.2)' >> "$PACMAN_LOG"
+"$ROOT/scripts/pacman-zfs-package-report" post
+"$ROOT/scripts/pacman-zfs-be" post
+"$ROOT/scripts/zfs-audit" verify "$RECOVERY_ID"
+cleanup_test_transaction "$INTERRUPTED_ID"
+cleanup_test_transaction "$RECOVERY_ID"
+log "PASS preservação do BE stale e arquivamento de estado de transação interrompida"
 
 log "Testando snapshots periódicos e retenção real."
 WEEKLY_OLD_1="$DEFAULT_BE@weekly-2000-W01"
