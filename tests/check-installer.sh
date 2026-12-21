@@ -30,6 +30,17 @@ if bash "$ROOT/scripts/pacman-zfs-be-install" --dry-run --root "$TMP/not-created
 fi
 [[ ! -e "$TMP/not-created" ]] || fail "staging dry-run created its target directory"
 
+STALE_ROOT="$TMP/stale-root"
+STALE_ROLLBACK="$STALE_ROOT/var/lib/pacman-zfs-be/installer/rollback.interrupted"
+mkdir -p "$STALE_ROLLBACK"
+if bash "$ROOT/scripts/pacman-zfs-be-install" --root "$STALE_ROOT" >/dev/null 2>&1; then
+    fail "installer ignored an interrupted rollback directory"
+fi
+if bash "$ROOT/scripts/pacman-zfs-be-uninstall" --root "$STALE_ROOT" >/dev/null 2>&1; then
+    fail "uninstaller ignored an interrupted rollback directory"
+fi
+[[ -d "$STALE_ROLLBACK" ]] || fail "interrupted rollback directory was altered"
+
 ROLLBACK_STAGE="$TMP/rollback-root"
 ROLLBACK_HOOK="$ROLLBACK_STAGE/usr/share/libalpm/hooks/00-zfs-be-pre.hook"
 MOCK_BIN="$TMP/mock-bin"
@@ -148,6 +159,7 @@ grep -Fq 'historical transaction report' "$REPORT" ||
     fail "installation backups were removed"
 
 printf 'PASS staging mode cannot bypass live-host preflight or write during dry-run\n'
+printf 'PASS installer and uninstaller refuse stale interrupted rollback state\\n'
 printf 'PASS failed installation rolls back files, restores conflicts, and removes its partial manifest\n'
 printf 'PASS installer places scripts, hooks, documentation, and systemd units at expected paths\n'
 printf 'PASS existing administrator configuration is never overwritten\n'
