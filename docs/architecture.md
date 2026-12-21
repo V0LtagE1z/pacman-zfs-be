@@ -28,7 +28,7 @@
 
 ## Review items before portability work
 
-1. Replace hard-coded `zroot/ROOT` assumptions with validated configuration; do not simply remove the guard.
+1. Exercise a non-default `ROOT_PARENT` on a disposable ZFS system and audit for any remaining machine-specific dataset assumptions.
 2. Decide whether the current per-active-BE periodic retention model is the desired long-term policy, or whether a configurable explicit dataset set is needed.
 3. Make package-manager paths and package-manager integration explicit. The current reporter uses Pacman/ALPM and is not reusable as-is with apt/dpkg.
 4. Define behavior for systems without ZFSBootMenu; the current clone description property is a ZFSBootMenu convention.
