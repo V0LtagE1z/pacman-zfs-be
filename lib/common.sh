@@ -71,11 +71,13 @@ pacman_zfs_be_validate_storage_path() {
             return 1
         }
         if (( (8#$mode & 0022) != 0 )); then
-            if [[ "$current" == "/tmp" || "$current" == "/var/tmp" ]] &&
-               [[ "$owner" == "0" ]] && (( (8#$mode & 01000) != 0 )); then
+            # A root-owned sticky directory prevents unprivileged users from
+            # replacing entries they do not own (e.g. /tmp, /var/tmp, or a
+            # distribution-specific sticky /var/log).
+            if [[ "$owner" == "0" ]] && (( (8#$mode & 01000) != 0 )); then
                 continue
             fi
-            pacman_zfs_be_config_error "$label atravessa diretório gravável por grupo/outros: $current"
+            pacman_zfs_be_config_error "$label atravessa diretório gravável por grupo/outros sem sticky bit: $current"
             return 1
         fi
     done
