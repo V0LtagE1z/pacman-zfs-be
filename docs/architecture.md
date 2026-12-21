@@ -28,11 +28,13 @@
 
 ## Review items before portability work
 
+The following items are not claims of support for arbitrary Arch/ZFS layouts. They are follow-up validation or design decisions before broadening the project's portability:
+
 1. Exercise a non-default `ROOT_PARENT` on a disposable ZFS system and audit for any remaining machine-specific dataset assumptions.
 2. Decide whether the current per-active-BE periodic retention model is the desired long-term policy, or whether a configurable explicit dataset set is needed.
-3. Make package-manager paths and package-manager integration explicit. The current reporter uses Pacman/ALPM and is not reusable as-is with apt/dpkg.
-4. Confirm behavior for systems without ZFSBootMenu. When integration is enabled, clones receive the supported `org.zfsbootmenu:active=on` property so they remain eligible for the menu even if `off` would otherwise be inherited.
-5. Test interrupted transactions, a transaction that aborts, failed post hooks, rotated/truncated Pacman logs, rollback booting into an older BE, and holds/clones that block deletion.
+3. Keep the package-manager boundary explicit. The current transaction reporter is Pacman/ALPM-specific and is not reusable as-is with apt/dpkg.
+4. Validate behavior on a system without ZFSBootMenu. When integration is enabled, clones receive the supported `org.zfsbootmenu:active=on` property so they remain eligible for the menu even if `off` would otherwise be inherited.
+5. The pre-transaction recovery path has been exercised on a disposable CachyOS/ZFS VM: the pre-transaction BE was booted through ZFSBootMenu, verified as read-write and without the newly installed package, and the system was returned to the original BE. Additional fault-injection coverage remains desirable for interrupted transactions, aborted transactions, failed post hooks, rotated/truncated Pacman logs, and holds or dependent clones that block deletion.
 6. Consider locking around standalone/manual invocations. Pacman itself serializes package transactions, but scripts may also be run manually.
 7. Keep logs, state files, package manifests, and per-machine snapshots out of the Git repository.
 
@@ -112,7 +114,7 @@ cannot redirect operations outside the staging root.
 ## Configuration-related review items
 
 1. The installer places the shared library at
-   `/usr/local/libexec/pacman-zfs-be-common.sh` and install the example
+   `/usr/local/libexec/pacman-zfs-be-common.sh` and installs the example
    configuration without overwriting an administrator's existing file.
 2. The reporter and audit executable paths are fixed to the installer's
    destination layout.
@@ -135,6 +137,10 @@ pool GUID and only destroys the pool when that GUID still matches. The file
 vdev and temporary directory are preserved if cleanup cannot establish that
 it is safe.
 
-This validates ZFS object operations and metadata, not an actual boot into a
-clone or the ZFSBootMenu user interface. A separate disposable-system boot
-test remains necessary before a release.
+This automated test validates ZFS object operations and metadata; it does not
+boot into a clone or exercise the ZFSBootMenu user interface. That boot path
+was validated separately on a disposable CachyOS/ZFS VM: the pre-transaction
+BE booted through ZFSBootMenu, mounted read-write, did not contain the package
+installed by the test transaction, and the system was then returned to the
+original BE. This manual validation is distinct from the automated
+file-backed-vdev integration test.
