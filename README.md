@@ -60,6 +60,76 @@ mocked `--dry-run` cases for the periodic snapshot and BE retention scripts.
 This flag never allows non-root `--apply` operations and is intended only for
 tests.
 
+## Installation
+
+The installer is intended for an Arch Linux system using Pacman/ALPM and ZFS.
+Run it from a checkout of this repository:
+
+```bash
+sudo bash ./scripts/pacman-zfs-be-install --dry-run
+sudo bash ./scripts/pacman-zfs-be-install
+```
+
+The dry-run performs the host preflight without writing files. The real install
+requires root, an imported ZFS pool, an existing `ROOT_PARENT` dataset, and an
+active root dataset that is a direct child of `ROOT_PARENT` with
+`mountpoint=/` and `canmount=noauto`. It also checks the configured Pacman
+executables and required system tools.
+
+If the machine uses a different dataset layout and has no configuration file
+yet, copy the example first, edit `ROOT_PARENT`, and rerun the preflight:
+
+```bash
+sudo install -Dm0644 ./config/pacman-zfs-be.conf.example /etc/pacman-zfs-be.conf
+sudoedit /etc/pacman-zfs-be.conf
+sudo bash ./scripts/pacman-zfs-be-install --dry-run
+```
+
+The installer never overwrites an existing `/etc/pacman-zfs-be.conf`. On first
+installation it creates that file from the example. Conflicting managed files
+are backed up under `/var/backups/pacman-zfs-be/`; subsequent identical
+installations do not create duplicate backups. The installer records the
+checksums of its managed files under
+`/var/lib/pacman-zfs-be/installer/`.
+
+Systemd units are installed but are not enabled automatically. To enable the
+weekly and monthly timers immediately, run the installer with
+`--enable-timers`, or enable them yourself after installation:
+
+```bash
+sudo systemctl enable --now zfs-snapshot-weekly.timer zfs-snapshot-monthly.timer
+```
+
+Because both timers use `Persistent=true`, enabling them can trigger a missed
+calendar event. Review this behavior before enabling them on a system where
+immediate catch-up snapshots are undesirable.
+
+The installer also supports staging into an isolated root directory. This is
+used by the automated installer tests and does not run host ZFS preflight:
+
+```bash
+bash ./scripts/pacman-zfs-be-install --root /tmp/pacman-zfs-be-root
+```
+
+## Uninstallation
+
+The installer places a standalone uninstaller at
+`/usr/local/sbin/pacman-zfs-be-uninstall`:
+
+```bash
+sudo /usr/local/sbin/pacman-zfs-be-uninstall
+```
+
+The uninstaller removes a managed file only when its checksum still matches
+the installed manifest. Locally modified files are preserved. Files that
+existed before installation are restored from the backup directory.
+
+Uninstallation deliberately preserves `/etc/pacman-zfs-be.conf`,
+`/var/lib/pacman-zfs-be`, `/var/log/zfs-pacman`, installer backups, ZFS
+snapshots, datasets, and Boot Environments. It does not purge package
+manifests, transaction reports, or logs. Review preserved locally modified
+files manually; they are not removed automatically.
+
 ## Current assumptions and limitations
 
 This project remains specifically a Pacman/ALPM integration, not a general
@@ -92,8 +162,8 @@ Both timers use `Persistent=true`.
 - [x] Centralize runtime configuration and validation.
 - [ ] Review hard-coded dataset and path assumptions.
 - [ ] Move settings into a root-owned configuration file.
-- [ ] Add preflight checks for pool, dataset layout, tools, and ZFSBootMenu metadata expectations.
-- [ ] Add a safe, idempotent installer with backups and an uninstall path that preserves logs and transaction records.
+- [x] Add preflight checks for the imported pool, dataset layout, required tools, and the configured ZFSBootMenu property expectation.
+- [x] Add a safe, idempotent installer with backups and a conservative uninstaller that preserves logs and transaction records.
 - [x] Add configuration, retention-scope, and mocked dry-run tests for periodic and BE retention.
 - [x] Add ShellCheck validation target.
 - [ ] Decide project license before publishing.
