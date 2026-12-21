@@ -131,13 +131,14 @@ if (( ! STAGING )); then
     # Missing config is allowed here: the example is installed later.
     # shellcheck source=lib/common.sh
     source "$SOURCE_ROOT/lib/common.sh"
+    unset PACMAN_ZFS_BE_CONFIG_FILE
     pacman_zfs_be_load_config || die "Configuração inválida."
 
     for binary in "$PACMAN_BIN" "$PACMAN_CONF_BIN"; do
         [[ -x "$binary" ]] || die "Executável configurado não encontrado: $binary"
     done
 
-    for command_name in zfs findmnt systemctl sha256sum stat install cp cmp awk; do
+    for command_name in zfs findmnt systemctl sha256sum stat install cp awk; do
         command -v "$command_name" >/dev/null 2>&1 ||
             die "Dependência obrigatória não encontrada: $command_name"
     done
@@ -209,8 +210,41 @@ if [[ -e "$MANIFEST" && ( ! -f "$MANIFEST" || -L "$MANIFEST" ) ]]; then
     die "Manifesto de instalação inválido: $MANIFEST"
 fi
 
+for directory in "$DEST_ROOT/var/lib/pacman-zfs-be" "$CONTROL_DIR" "$BACKUP_ROOT"; do
+    if [[ -e "$directory" || -L "$directory" ]]; then
+        [[ -d "$directory" && ! -L "$directory" ]] ||
+            die "Diretório de controle inválido ou link simbólico: $directory"
+        if (( ! STAGING )); then
+            [[ "$(stat -c '%u' -- "$directory")" == "0" ]] ||
+                die "Diretório de controle não pertence a root: $directory"
+        fi
+    fi
+done
+
+if [[ -e "$MANIFEST" || -L "$MANIFEST" ]]; then
+    [[ -f "$MANIFEST" && ! -L "$MANIFEST" ]] ||
+        die "Manifesto de instalação inválido: $MANIFEST"
+    if (( ! STAGING )); then
+        [[ "$(stat -c '%u' -- "$MANIFEST")" == "0" ]] ||
+            die "Manifesto de instalação não pertence a root."
+        manifest_mode="$(stat -c '%a' -- "$MANIFEST")"
+        (( (8#$manifest_mode & 0022) == 0 )) ||
+            die "Manifesto permite escrita por grupo/outros."
+    fi
+fi
+
+if [[ -e "$CONTROL_DIR/timers-state.before" || -L "$CONTROL_DIR/timers-state.before" ]]; then
+    [[ -f "$CONTROL_DIR/timers-state.before" && ! -L "$CONTROL_DIR/timers-state.before" ]] ||
+        die "Estado anterior dos timers inválido."
+    if (( ! STAGING )); then
+        [[ "$(stat -c '%u' -- "$CONTROL_DIR/timers-state.before")" == "0" ]] ||
+            die "Estado anterior dos timers não pertence a root."
+    fi
+fi
+
 install -d -m 0700 -- "$CONTROL_DIR"
 install -d -m 0700 -- "$BACKUP_ROOT"
+chmod 0700 "$CONTROL_DIR" "$BACKUP_ROOT"
 
 # Preserve whether the timers were enabled/running before the first install.
 # Repeated installer runs keep the original state rather than overwriting it.
@@ -298,6 +332,9 @@ for i in "${!SOURCES[@]}"; do
         fi
     fi
 
+    if [[ -L "$destination" ]]; then
+        rm -f -- "$destination"
+    fi
     install -D -m "$mode" -- "$source_file" "$destination"
     digest="$(file_hash "$destination")"
     printf '%s %s\n' "$digest" "$relative" >> "$temporary_manifest"
