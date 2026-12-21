@@ -52,8 +52,15 @@ done
 [[ "$DEST_ROOT" == /* ]] || die "--root precisa ser um caminho absoluto."
 [[ "$DEST_ROOT" != *$'\n'* ]] || die "Caminho de destino inválido."
 if [[ "$DEST_ROOT" != "/" ]]; then
-    mkdir -p -- "$DEST_ROOT"
+    if (( DRY_RUN )); then
+        [[ -d "$DEST_ROOT" ]] || die "Para --dry-run com --root, o diretório já precisa existir."
+    else
+        mkdir -p -- "$DEST_ROOT"
+    fi
     DEST_ROOT="$(cd -- "$DEST_ROOT" && pwd -P)"
+fi
+if (( STAGING )) && [[ "$DEST_ROOT" == "/" ]]; then
+    die "--root não pode apontar para a raiz real do sistema."
 fi
 
 if (( ENABLE_TIMERS && STAGING )); then
