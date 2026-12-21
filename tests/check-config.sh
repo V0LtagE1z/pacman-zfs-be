@@ -88,5 +88,16 @@ if pacman_zfs_be_load_config "$tmp/invalid-path.conf" >/dev/null 2>&1; then
     fail "relative REPORT_BASE accepted"
 fi
 
+if ! pacman_zfs_be_kcl_has_rw "quiet rw loglevel=4"; then
+    fail "standalone rw kernel argument was not recognized"
+fi
+if pacman_zfs_be_kcl_has_rw "quiet read_write=1 loglevel=4"; then
+    fail "read_write=1 was incorrectly treated as the standalone rw argument"
+fi
+if pacman_zfs_be_kcl_has_rw "quiet ro loglevel=4"; then
+    fail "ro was incorrectly treated as rw"
+fi
+
 printf 'PASS configuration defaults and overrides\n'
 printf 'PASS symlink, permissions, dataset, count, toggle, and path rejection\n'
+printf 'PASS ZFSBootMenu rw kernel argument detection\n'
