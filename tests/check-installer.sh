@@ -95,14 +95,14 @@ rollback_backup_files="$(find "$ROLLBACK_STAGE/var/backups/pacman-zfs-be" -type 
 KILL_STAGE="$TMP/killed-root"
 KILL_HOOK="$KILL_STAGE/usr/share/libalpm/hooks/00-zfs-be-pre.hook"
 mkdir -p "$(dirname -- "$KILL_HOOK")"
-printf 'original hook before killed install\\n' > "$KILL_HOOK"
+printf 'original hook before killed install\n' > "$KILL_HOOK"
 
-if env \\
-    PATH="$MOCK_BIN:$PATH" \\
-    MOCK_INSTALL_COUNT="$TMP/kill-install-count" \\
-    MOCK_INSTALL_KILL_AT=9 \\
-    MOCK_INSTALL_FAIL_AT=0 \\
-    bash "$ROOT/scripts/pacman-zfs-be-install" --root "$KILL_STAGE" \\
+if env \
+    PATH="$MOCK_BIN:$PATH" \
+    MOCK_INSTALL_COUNT="$TMP/kill-install-count" \
+    MOCK_INSTALL_KILL_AT=9 \
+    MOCK_INSTALL_FAIL_AT=0 \
+    bash "$ROOT/scripts/pacman-zfs-be-install" --root "$KILL_STAGE" \
     > "$TMP/killed-output" 2>&1; then
     fail "installer survived the simulated SIGKILL"
 fi
