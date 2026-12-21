@@ -1,8 +1,21 @@
 #!/usr/bin/bash
 set -Eeuo pipefail
 
-ROOT_PARENT="zroot/ROOT"
-KEEP=1
+# Load shared configuration from the source tree or installed location.
+_PZB_SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+if [[ -r "$_PZB_SCRIPT_DIR/../lib/common.sh" ]]; then
+    # shellcheck source=../lib/common.sh
+    source "$_PZB_SCRIPT_DIR/../lib/common.sh"
+elif [[ -r "/usr/local/libexec/pacman-zfs-be-common.sh" ]]; then
+    # shellcheck source=../lib/common.sh
+    source "/usr/local/libexec/pacman-zfs-be-common.sh"
+else
+    printf '[pacman-zfs-be] ERRO: biblioteca comum não encontrada.\n' >&2
+    exit 1
+fi
+pacman_zfs_be_load_config || exit 1
+unset _PZB_SCRIPT_DIR
+
 
 KIND="${1:-}"
 MODE="${2:---dry-run}"
@@ -26,9 +39,11 @@ esac
 case "$KIND" in
     weekly)
         tag="weekly-$(date +%G-W%V)"
+        KEEP="$KEEP_WEEKLY"
         ;;
     monthly)
         tag="monthly-$(date +%Y-%m)"
+        KEEP="$KEEP_MONTHLY"
         ;;
     *)
         die "Tipo inválido. Use weekly ou monthly."

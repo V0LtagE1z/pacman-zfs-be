@@ -2,10 +2,25 @@
 set -Eeuo pipefail
 umask 027
 
-BASE="/var/log/zfs-pacman"
+# Load shared configuration from the source tree or installed location.
+_PZB_SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+if [[ -r "$_PZB_SCRIPT_DIR/../lib/common.sh" ]]; then
+    # shellcheck source=../lib/common.sh
+    source "$_PZB_SCRIPT_DIR/../lib/common.sh"
+elif [[ -r "/usr/local/libexec/pacman-zfs-be-common.sh" ]]; then
+    # shellcheck source=../lib/common.sh
+    source "/usr/local/libexec/pacman-zfs-be-common.sh"
+else
+    printf '[pacman-zfs-be] ERRO: biblioteca comum não encontrada.\n' >&2
+    exit 1
+fi
+pacman_zfs_be_load_config || exit 1
+unset _PZB_SCRIPT_DIR
+
+BASE="$REPORT_BASE"
 REPORTS="$BASE/transactions"
 MANIFESTS="$BASE/manifests"
-REPORTER="/usr/local/bin/pacman-zfs-package-report"
+REPORTER="$PACMAN_ZFS_PACKAGE_REPORT_BIN"
 
 log() {
     printf '[zfs-audit] %s\n' "$*"

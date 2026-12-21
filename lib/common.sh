@@ -1,0 +1,100 @@
+#!/usr/bin/bash
+# Shared configuration and validation for pacman-zfs-be.
+
+pacman_zfs_be_config_error() {
+    printf '[pacman-zfs-be] ERRO: %s\n' "$*" >&2
+    return 1
+}
+
+pacman_zfs_be_valid_absolute_path() {
+    local value="${1:-}"
+    [[ "$value" == /* && "$value" != "/" && "$value" != *$'\n'* ]] || return 1
+    [[ "$value" != *"/../"* && "$value" != */.. &&
+       "$value" != *"/./"* && "$value" != */. ]]
+}
+
+pacman_zfs_be_validate_count() {
+    local variable="$1"
+    local value="${!variable}"
+
+    [[ "$value" =~ ^[0-9]{1,6}$ ]] ||
+        { pacman_zfs_be_config_error "$variable deve ser um inteiro entre 1 e 999999."; return 1; }
+
+    value="$((10#$value))"
+    (( value >= 1 )) ||
+        { pacman_zfs_be_config_error "$variable deve ser maior que zero."; return 1; }
+
+    printf -v "$variable" '%s' "$value"
+}
+
+pacman_zfs_be_load_config() {
+    local config_file="${1:-/etc/pacman-zfs-be.conf}"
+    local owner mode
+
+    # Defaults preserve the recovered CachyOS configuration.
+    ROOT_PARENT="zroot/ROOT"
+    BE_STATE_DIR="/var/lib/pacman-zfs-be"
+    REPORT_BASE="/var/log/zfs-pacman"
+    KEEP_BES=10
+    KEEP_POST=10
+    KEEP_WEEKLY=1
+    KEEP_MONTHLY=1
+    ZBM_INTEGRATION=true
+    PACMAN_BIN="/usr/bin/pacman"
+    PACMAN_CONF_BIN="/usr/bin/pacman-conf"
+    PACMAN_ZFS_PACKAGE_REPORT_BIN="/usr/local/bin/pacman-zfs-package-report"
+
+    if [[ -e "$config_file" || -L "$config_file" ]]; then
+        [[ -f "$config_file" && ! -L "$config_file" && -r "$config_file" ]] ||
+            { pacman_zfs_be_config_error "Configuração não é um arquivo regular legível: $config_file"; return 1; }
+
+        owner="$(/usr/bin/stat -c '%u' -- "$config_file")" ||
+            { pacman_zfs_be_config_error "Não foi possível verificar o proprietário de $config_file."; return 1; }
+        mode="$(/usr/bin/stat -c '%a' -- "$config_file")" ||
+            { pacman_zfs_be_config_error "Não foi possível verificar as permissões de $config_file."; return 1; }
+
+        if (( EUID == 0 )) && [[ "$owner" != "0" ]]; then
+            pacman_zfs_be_config_error "A configuração precisa pertencer a root: $config_file"
+            return 1
+        fi
+        if (( (8#$mode & 0022) != 0 )); then
+            pacman_zfs_be_config_error "A configuração não pode permitir escrita por grupo/outros: $config_file"
+            return 1
+        fi
+
+        # This file is administrator-controlled Bash, not a data-only format.
+        # shellcheck disable=SC1090
+        source "$config_file" ||
+            { pacman_zfs_be_config_error "Falha ao carregar $config_file."; return 1; }
+    elif [[ "$config_file" != "/etc/pacman-zfs-be.conf" ]]; then
+        pacman_zfs_be_config_error "Arquivo de configuração não encontrado: $config_file"
+        return 1
+    fi
+
+    [[ "$ROOT_PARENT" =~ ^[A-Za-z0-9_.:-]+(/[A-Za-z0-9_.:-]+)*$ ]] ||
+        { pacman_zfs_be_config_error "ROOT_PARENT inválido: $ROOT_PARENT"; return 1; }
+
+    pacman_zfs_be_valid_absolute_path "$BE_STATE_DIR" ||
+        { pacman_zfs_be_config_error "BE_STATE_DIR deve ser um caminho absoluto válido."; return 1; }
+    pacman_zfs_be_valid_absolute_path "$REPORT_BASE" ||
+        { pacman_zfs_be_config_error "REPORT_BASE deve ser um caminho absoluto válido."; return 1; }
+    pacman_zfs_be_valid_absolute_path "$PACMAN_BIN" ||
+        { pacman_zfs_be_config_error "PACMAN_BIN deve ser um caminho absoluto."; return 1; }
+    pacman_zfs_be_valid_absolute_path "$PACMAN_CONF_BIN" ||
+        { pacman_zfs_be_config_error "PACMAN_CONF_BIN deve ser um caminho absoluto."; return 1; }
+    pacman_zfs_be_valid_absolute_path "$PACMAN_ZFS_PACKAGE_REPORT_BIN" ||
+        { pacman_zfs_be_config_error "PACMAN_ZFS_PACKAGE_REPORT_BIN deve ser um caminho absoluto."; return 1; }
+
+    pacman_zfs_be_validate_count KEEP_BES || return 1
+    pacman_zfs_be_validate_count KEEP_POST || return 1
+    pacman_zfs_be_validate_count KEEP_WEEKLY || return 1
+    pacman_zfs_be_validate_count KEEP_MONTHLY || return 1
+
+    case "$ZBM_INTEGRATION" in
+        true|false) ;;
+        *)
+            pacman_zfs_be_config_error "ZBM_INTEGRATION aceita somente true ou false."
+            return 1
+            ;;
+    esac
+}

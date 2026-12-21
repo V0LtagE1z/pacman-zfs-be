@@ -35,3 +35,31 @@
 5. Test interrupted transactions, a transaction that aborts, failed post hooks, rotated/truncated Pacman logs, rollback booting into an older BE, and holds/clones that block deletion.
 6. Consider locking around standalone/manual invocations. Pacman itself serializes package transactions, but scripts may also be run manually.
 7. Keep logs, state files, package manifests, and per-machine snapshots out of the Git repository.
+
+## Shared configuration
+
+All scripts source `lib/common.sh` from the repository during development or
+`/usr/local/libexec/pacman-zfs-be-common.sh` after installation. The shared
+library loads `/etc/pacman-zfs-be.conf`, applies the recovered CachyOS
+defaults, and validates dataset names, absolute paths, retention counts, and
+the ZFSBootMenu integration toggle.
+
+The configuration file is sourced as Bash by privileged scripts. The loader
+rejects symlinks, non-regular files, files not owned by root when running as
+root, and files writable by group or other users. It is trusted administrator
+input, not a data-only format.
+
+The original values for `ROOT_PARENT`, state locations, retention limits, and
+ZFSBootMenu integration remain the defaults. Centralization does not yet make
+the scripts fully portable without machine-specific testing.
+
+## Configuration-related review items
+
+1. The installer must place the shared library at
+   `/usr/local/libexec/pacman-zfs-be-common.sh` and install the example
+   configuration without overwriting an administrator's existing file.
+2. The reporter and audit executable paths must agree with the installer's
+   destination layout.
+3. Periodic snapshot retention still searches recursively below
+   `ROOT_PARENT`. The shared `KEEP_WEEKLY` and `KEEP_MONTHLY` settings do
+   not imply per-Boot-Environment retention. This must be reviewed separately.

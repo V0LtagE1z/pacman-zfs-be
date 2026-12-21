@@ -17,6 +17,8 @@ The files in this repository were recovered from a working CachyOS installation.
 | `scripts/zfs-be-retention` | Removes old automatically-created BEs and post-transaction snapshots, with dry-run and apply modes. |
 | `scripts/zfs-periodic-snapshot` | Creates weekly/monthly snapshots and prunes older matching snapshots. |
 | `scripts/zfs-audit` | Lists and displays transaction records, checks integrity, and reports whether associated ZFS objects still exist. |
+| `lib/common.sh` | Loads and validates shared configuration for all scripts. |
+| `config/` | Example system configuration. |
 | `hooks/` | ALPM hooks for pre/post transaction actions and retention. |
 | `systemd/` | Weekly and monthly oneshot services and persistent timers. |
 
@@ -31,16 +33,35 @@ The files in this repository were recovered from a working CachyOS installation.
 
 The two pre-transaction hooks use `AbortOnFail`. The post-transaction hooks do not.
 
+## Configuration
+
+The scripts load `/etc/pacman-zfs-be.conf`. Start from
+`config/pacman-zfs-be.conf.example`; its defaults preserve the recovered
+CachyOS installation.
+
+The configuration controls:
+
+- `ROOT_PARENT`: parent dataset containing root Boot Environments.
+- `BE_STATE_DIR` and `REPORT_BASE`: runtime state and audit storage paths.
+- `KEEP_BES`, `KEEP_POST`, `KEEP_WEEKLY`, and `KEEP_MONTHLY`: retention limits.
+- `ZBM_INTEGRATION`: whether pre-transaction clones receive the
+  `org.zfsbootmenu:description` property.
+- `PACMAN_BIN` and `PACMAN_CONF_BIN`: Pacman executable paths.
+- `PACMAN_ZFS_PACKAGE_REPORT_BIN`: installed reporter path used by the audit tool.
+
+The configuration is sourced as Bash by privileged scripts. It must be a
+regular file owned by root (when running as root) and not writable by group or
+other users. Treat it as trusted administrator-controlled code.
+
 ## Current assumptions and limitations
 
-This baseline reflects the original machine-specific implementation. In particular:
+This project remains specifically a Pacman/ALPM integration, not a general
+Linux package-manager abstraction.
 
-- Pacman/ALPM is required; this is not currently a general Linux package-manager integration.
-- The scripts assume the root dataset is a direct child of `zroot/ROOT`.
-- The active root dataset is expected to have `mountpoint=/` and `canmount=noauto`.
-- The pre-transaction clone receives the `org.zfsbootmenu:description` property, so the BE presentation is tailored to ZFSBootMenu.
-- Package-report state is stored under `/var/lib/pacman-zfs-be` and `/var/log/zfs-pacman`.
-- The package reporter assumes Pacman and common utilities at their current paths, including `/usr/bin/pacman`.
+- The configured root dataset parent must contain the active root dataset as a
+  direct child.
+- The active root dataset is expected to have `mountpoint=/` and
+  `canmount=noauto`.
 - Weekly/monthly snapshots currently use `KEEP=1`; BE and post-transaction retention currently use `KEEP_BES=10` and `KEEP_POST=10`.
 - The periodic snapshot script searches recursively below `zroot/ROOT` for matching weekly/monthly snapshot names. This behavior needs review before general use on systems with additional datasets or independently-created snapshots.
 - The scripts snapshot the root/Boot Environment datasets; they do not automatically snapshot separately-mounted datasets such as `/home`, `/var/log`, or package caches.
@@ -61,6 +82,7 @@ Both timers use `Persistent=true`.
 - [x] Recover the five active scripts.
 - [x] Recover the five ALPM hooks.
 - [x] Recover the four custom systemd units.
+- [x] Centralize runtime configuration and validation.
 - [ ] Review hard-coded dataset and path assumptions.
 - [ ] Move settings into a root-owned configuration file.
 - [ ] Add preflight checks for pool, dataset layout, tools, and ZFSBootMenu metadata expectations.
