@@ -54,6 +54,8 @@ run_install
     fail "weekly timer was not installed"
 [[ -f "$STAGE/etc/systemd/system/zfs-snapshot-monthly.timer" ]] ||
     fail "monthly timer was not installed"
+[[ -f "$STAGE/usr/share/doc/pacman-zfs-be/pacman-zfs-be.conf.example" ]] ||
+    fail "configuration example documentation was not installed"
 grep -Fq 'ADMIN_CONFIG_SENTINEL=true' "$CONFIG" ||
     fail "existing administrator configuration was overwritten"
 
