@@ -72,12 +72,18 @@ pacman_zfs_be_validate_storage_path() {
         }
         if (( (8#$mode & 0022) != 0 )); then
             # A root-owned sticky directory prevents unprivileged users from
-            # replacing entries they do not own (e.g. /tmp, /var/tmp, or a
-            # distribution-specific sticky /var/log).
+            # replacing entries they do not own.
             if [[ "$owner" == "0" ]] && (( (8#$mode & 01000) != 0 )); then
                 continue
             fi
-            pacman_zfs_be_config_error "$label atravessa diretório gravável por grupo/outros sem sticky bit: $current"
+            # Some distributions grant a trusted logging group write access
+            # to /var/log. Keep that parent exception narrow and never allow
+            # world-writable /var/log as a storage root or ancestor.
+            if [[ "$current" == "/var/log" && "$owner" == "0" ]] &&
+               (( (8#$mode & 0002) == 0 )); then
+                continue
+            fi
+            pacman_zfs_be_config_error "$label atravessa diretório gravável por grupo/outros sem proteção adequada: $current"
             return 1
         fi
     done
