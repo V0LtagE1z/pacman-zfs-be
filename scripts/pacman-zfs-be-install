@@ -195,6 +195,7 @@ BACKUP_DIR_CREATED=0
 TIMER_STATE_CREATED=0
 CONFIG_CREATED=0
 MANIFEST_COMMITTED=0
+ROLLBACK_FAILED=0
 declare -a ROLLBACK_EXISTED=()
 declare -a ROLLBACK_TOUCHED=()
 
@@ -212,46 +213,69 @@ rollback_on_exit() {
             if [[ "${ROLLBACK_EXISTED[$i]:-0}" == "1" ]]; then
                 rollback_file="$ROLLBACK_DIR/${TARGETS[$i]}"
                 if [[ -e "$destination" || -L "$destination" ]]; then
-                    rm -f -- "$destination" ||
+                    if ! rm -f -- "$destination"; then
                         log "ERRO ao remover arquivo parcial: $destination"
+                        ROLLBACK_FAILED=1
+                        continue
+                    fi
                 fi
                 if [[ -e "$rollback_file" || -L "$rollback_file" ]]; then
                     restore_parent="$(dirname -- "$destination")"
-                    if [[ ! -d "$restore_parent" ]]; then
-                        install -d -m 0755 -- "$restore_parent" ||
-                            log "ERRO ao recriar diretório: $restore_parent"
+                    if [[ ! -d "$restore_parent" ]] &&
+                       ! install -d -m 0755 -- "$restore_parent"; then
+                        log "ERRO ao recriar diretório: $restore_parent"
+                        ROLLBACK_FAILED=1
+                        continue
                     fi
-                    cp -a -- "$rollback_file" "$destination" ||
+                    if ! cp -a -- "$rollback_file" "$destination"; then
                         log "ERRO ao restaurar: $destination"
+                        ROLLBACK_FAILED=1
+                    fi
+                else
+                    log "Cópia de recuperação ausente: $rollback_file"
+                    ROLLBACK_FAILED=1
                 fi
             elif [[ -f "$destination" || -L "$destination" ]]; then
-                rm -f -- "$destination" ||
+                if ! rm -f -- "$destination"; then
                     log "ERRO ao remover arquivo criado parcialmente: $destination"
+                    ROLLBACK_FAILED=1
+                fi
             fi
         done
 
         if (( CONFIG_CREATED )) && [[ -f "$CONFIG_PATH" ]]; then
-            rm -f -- "$CONFIG_PATH" ||
+            if ! rm -f -- "$CONFIG_PATH"; then
                 log "ERRO ao remover a configuração inicial criada pela instalação."
+                ROLLBACK_FAILED=1
+            fi
         fi
         if (( TIMER_STATE_CREATED )); then
-            rm -f -- "$CONTROL_DIR/timers-state.before" ||
+            if ! rm -f -- "$CONTROL_DIR/timers-state.before"; then
                 log "ERRO ao remover o estado parcial dos timers."
+                ROLLBACK_FAILED=1
+            fi
         fi
-        if [[ -n "$TIMER_STATE_TMP" ]]; then
-            rm -f -- "$TIMER_STATE_TMP" || true
+        if [[ -n "$TIMER_STATE_TMP" ]] && ! rm -f -- "$TIMER_STATE_TMP"; then
+            log "ERRO ao remover o arquivo temporário dos timers."
+            ROLLBACK_FAILED=1
         fi
         if (( BACKUP_DIR_CREATED )) && [[ -n "$BACKUP_DIR" ]]; then
-            rm -rf -- "$BACKUP_DIR" ||
+            if ! rm -rf -- "$BACKUP_DIR"; then
                 log "ERRO ao remover o diretório temporário de backups: $BACKUP_DIR"
+                ROLLBACK_FAILED=1
+            fi
         fi
     fi
 
-    if [[ -n "$TEMPORARY_MANIFEST" ]]; then
-        rm -f -- "$TEMPORARY_MANIFEST" || true
-    fi
-    if [[ -n "$ROLLBACK_DIR" ]]; then
-        rm -rf -- "$ROLLBACK_DIR" || true
+    if (( ROLLBACK_FAILED )); then
+        log "ATENÇÃO: rollback incompleto. O journal e as cópias foram preservados em $ROLLBACK_DIR."
+    else
+        if [[ -n "$TEMPORARY_MANIFEST" ]]; then
+            rm -f -- "$TEMPORARY_MANIFEST" || true
+        fi
+        if [[ -n "$ROLLBACK_DIR" ]]; then
+            rm -rf -- "$ROLLBACK_DIR" || true
+        fi
     fi
     return "$status"
 }
