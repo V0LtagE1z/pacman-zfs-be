@@ -1,10 +1,10 @@
 # pacman-zfs-be
 
-**Work in progress — installer and uninstaller are implemented on the development branch; no release has been tagged.**
+**Work in progress — installer and uninstaller are implemented on `main`; no release has been tagged.**
 
 A set of Bash utilities, ALPM hooks, and systemd timers for ZFS Boot Environment snapshots around Pacman transactions, package-change auditing, retention, and periodic snapshots.
 
-The scripts were recovered from a working CachyOS installation and then refactored around a shared, validated configuration. The current branch includes a staging-capable installer, conservative uninstaller, mocked tests, and CI configuration. It is still awaiting testing on a disposable system with a real ZFS pool before being treated as a release.
+The scripts were recovered from a working CachyOS installation and then refactored around a shared, validated configuration. The `main` branch includes a staging-capable installer, a conservative uninstaller, mocked tests, and CI configuration. The test suite, opt-in real-ZFS integration test, and a real Pacman transaction with ZFSBootMenu recovery on a disposable CachyOS/ZFS VM have been exercised. The project remains a work in progress and has not been tagged as a release.
 
 > **Caution:** Do not deploy this on a system whose data you cannot risk. Start with `--dry-run`, then validate the complete workflow on a disposable ZFS system. The example configuration retains `ROOT_PARENT="zroot/ROOT"`; other layouts must be configured explicitly.
 
@@ -189,21 +189,21 @@ These are documented observations, not promises of portability. Test on a dispos
 
 Both timers use `Persistent=true`.
 
-## Teste de integração ZFS real (opt-in)
+## Real ZFS integration test (opt-in)
 
-O alvo `make check` usa respostas simuladas para testar a lógica sem operações ZFS reais. Para exercitar snapshots, clones, propriedades, relatórios e retenção contra um pool temporário, execute manualmente:
+The `make check` target uses mocked responses to test the logic without performing real ZFS operations. To exercise snapshots, clones, properties, reports, and retention against a temporary pool, run:
 
 ```bash
 sudo make integration-zfs
 ```
 
-Esse teste exige root, ZFS carregado e `fallocate`. Ele pré-aloca um arquivo de 1 GiB em `/var/tmp` e cria um pool temporário chamado `pzbe_itest_<PID>` usando esse arquivo como vdev. Não usa discos ou pools existentes, não monta o dataset de teste em `/` e não está incluído em `make check`.
+This test requires root, loaded ZFS modules, and `fallocate`. It preallocates a 1 GiB file under `/var/tmp` and creates a temporary pool named `pzbe_itest_<PID>` using that file as a vdev. It does not use existing disks or pools, does not mount the test dataset at `/`, and is not included in `make check`.
 
-O teste substitui `findmnt` apenas no ambiente dos processos de teste para que os scripts identifiquem o dataset descartável como raiz ativa. As operações `zfs` e `zpool` são reais. O teste verifica a propriedade `org.zfsbootmenu:active=on`, mas **não** inicializa o computador pelo clone nem valida a interface de boot do ZFSBootMenu.
+The test replaces `findmnt` only in the test-process environment so that the scripts identify the disposable dataset as the active root. The `zfs` and `zpool` operations are real. The test verifies the `org.zfsbootmenu:active=on` property, but it does **not** boot the computer from the clone or validate the ZFSBootMenu boot interface.
 
-Ao terminar normalmente, o script confere o GUID do pool criado, destrói somente esse pool e remove o diretório temporário. Se houver interrupção por `SIGKILL` ou falta de energia, o trap de limpeza não poderá executar: nesse caso, inspecione `zpool list`, `zpool status` e o caminho do vdev antes de qualquer limpeza manual. Nunca remova o arquivo vdev enquanto o pool estiver importado.
+On normal completion, the script verifies the GUID of the pool it created, destroys only that pool, and removes the temporary directory. If the test is interrupted by `SIGKILL` or a power failure, the cleanup trap cannot run. In that case, inspect `zpool list`, `zpool status`, and the vdev path before attempting any manual cleanup. Never remove the vdev file while the pool is imported.
 
-Um vdev baseado em arquivo é apropriado para experimentos isolados, não para armazenamento de produção; consulte a [documentação do OpenZFS sobre criação de pools](https://openzfs.github.io/openzfs-docs/man/8/zpool-create.8.html).
+A file-backed vdev is suitable for isolated experiments, not production storage; see the [OpenZFS documentation on pool creation](https://openzfs.github.io/openzfs-docs/man/8/zpool-create.8.html).
 
 ## Repository status / next engineering steps
 
@@ -218,7 +218,8 @@ Um vdev baseado em arquivo é apropriado para experimentos isolados, não para a
 - [x] Add configuration, retention-scope, and mocked dry-run tests for periodic and BE retention.
 - [x] Add ShellCheck validation target.
 - [ ] Decide project license before publishing.
-- [ ] Test on a disposable ZFS system before tagging a release.
+- [x] Run `make check`, `make shellcheck`, and `sudo make integration-zfs`.
+- [x] Validate a real Pacman transaction and pre-transaction Boot Environment recovery through ZFSBootMenu on a disposable CachyOS/ZFS VM.
 
 ## License
 
