@@ -99,7 +99,7 @@ latest_backup() {
         find "$BACKUP_ROOT" \\( -type f -o -type l \\) -path "*/$relative" -print |
             LC_ALL=C sort -r
     )
-    ( ${#matches[@]} > 0 ) || return 1
+    (( ${#matches[@]} > 0 )) || return 1
     printf '%s' "${matches[0]}"
 }
 
