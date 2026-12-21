@@ -161,8 +161,8 @@ Both timers use `Persistent=true`.
 - [x] Recover the four custom systemd units.
 - [x] Centralize runtime configuration and validation.
 - [ ] Review hard-coded dataset and path assumptions.
-- [ ] Move settings into a root-owned configuration file.
-- [x] Add preflight checks for the imported pool, dataset layout, required tools, and the configured ZFSBootMenu property expectation.
+- [x] Move settings into a root-owned configuration file.
+- [x] Add preflight checks for the imported pool, dataset layout, and required tools; document the ZFSBootMenu property expectation.
 - [x] Add a safe, idempotent installer with backups and a conservative uninstaller that preserves logs and transaction records.
 - [x] Add configuration, retention-scope, and mocked dry-run tests for periodic and BE retention.
 - [x] Add ShellCheck validation target.
