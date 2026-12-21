@@ -58,7 +58,8 @@ regular file owned by root (when running as root) and not writable by group or
 other users. Treat it as trusted administrator-controlled code. Storage paths are validated separately: use dedicated, non-overlapping
 directories (the defaults are `/var/lib/pacman-zfs-be` and
 `/var/log/zfs-pacman`), not their shared parents. Symlinked, untrusted-owner,
-or group/other-writable path components are rejected.
+or group/other-writable path components are rejected unless the ancestor is
+root-owned and has the sticky bit.
 
 ### ZFSBootMenu and writable recovery environments
 
