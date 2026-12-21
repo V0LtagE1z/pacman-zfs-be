@@ -172,8 +172,10 @@ if (( EUID != 0 )); then
         "$SCRIPT" weekly --apply >/dev/null 2>&1; then
         fail "test flag allowed an unprivileged apply operation"
     fi
+    printf 'PASS unprivileged test mode cannot apply ZFS changes\n'
+else
+    printf 'SKIP unprivileged apply guard check (test executed as root)\n'
 fi
 
 printf 'PASS weekly and monthly script dry-runs use mocked ZFS responses\n'
 printf 'PASS no destructive ZFS command is issued during dry-run\n'
-printf 'PASS unprivileged test mode cannot apply ZFS changes\n'
