@@ -57,7 +57,11 @@ if [[ "${1:-}" == "-D" ]]; then
     fi
     count=$((count + 1))
     printf '%s\n' "$count" > "$MOCK_INSTALL_COUNT"
-    if (( count == MOCK_INSTALL_FAIL_AT )); then
+    if (( count == ${MOCK_INSTALL_KILL_AT:-0} )); then
+        kill -KILL "$PPID"
+        exit 137
+    fi
+    if (( count == ${MOCK_INSTALL_FAIL_AT:-0} )); then
         exit 93
     fi
 fi
@@ -85,6 +89,39 @@ grep -Fq 'original hook before failed install' "$ROLLBACK_HOOK" ||
 rollback_backup_files="$(find "$ROLLBACK_STAGE/var/backups/pacman-zfs-be" -type f | wc -l)"
 [[ "$rollback_backup_files" -eq 0 ]] ||
     fail "failed installation left temporary conflict backups"
+
+# Simulate SIGKILL: the EXIT trap cannot run, so the write-ahead journal
+# must remain and block another install or uninstall until manual recovery.
+KILL_STAGE="$TMP/killed-root"
+KILL_HOOK="$KILL_STAGE/usr/share/libalpm/hooks/00-zfs-be-pre.hook"
+mkdir -p "$(dirname -- "$KILL_HOOK")"
+printf 'original hook before killed install\\n' > "$KILL_HOOK"
+
+if env \\
+    PATH="$MOCK_BIN:$PATH" \\
+    MOCK_INSTALL_COUNT="$TMP/kill-install-count" \\
+    MOCK_INSTALL_KILL_AT=9 \\
+    MOCK_INSTALL_FAIL_AT=0 \\
+    bash "$ROOT/scripts/pacman-zfs-be-install" --root "$KILL_STAGE" \\
+    > "$TMP/killed-output" 2>&1; then
+    fail "installer survived the simulated SIGKILL"
+fi
+
+KILL_CONTROL="$KILL_STAGE/var/lib/pacman-zfs-be/installer"
+KILL_ROLLBACK="$(find "$KILL_CONTROL" -maxdepth 1 -type d -name 'rollback.*' -print -quit)"
+[[ -n "$KILL_ROLLBACK" ]] || fail "SIGKILL did not leave a rollback journal"
+[[ -f "$KILL_ROLLBACK/touched.list" ]] || fail "rollback journal has no write-ahead list"
+grep -Fqx 'usr/share/libalpm/hooks/00-zfs-be-pre.hook' "$KILL_ROLLBACK/touched.list" ||
+    fail "rollback journal did not record the file being replaced"
+[[ -f "$KILL_ROLLBACK/usr/share/libalpm/hooks/00-zfs-be-pre.hook" ]] ||
+    fail "rollback journal did not preserve the original hook"
+
+if bash "$ROOT/scripts/pacman-zfs-be-install" --root "$KILL_STAGE" >/dev/null 2>&1; then
+    fail "installer ignored the rollback journal left by SIGKILL"
+fi
+if bash "$ROOT/scripts/pacman-zfs-be-uninstall" --root "$KILL_STAGE" >/dev/null 2>&1; then
+    fail "uninstaller ignored the rollback journal left by SIGKILL"
+fi
 
 mkdir -p "$(dirname -- "$HOOK")" "$(dirname -- "$CONFIG")"
 printf 'pre-existing local hook\n' > "$HOOK"
@@ -160,6 +197,7 @@ grep -Fq 'historical transaction report' "$REPORT" ||
 
 printf 'PASS staging mode cannot bypass live-host preflight or write during dry-run\n'
 printf 'PASS installer and uninstaller refuse stale interrupted rollback state\\n'
+printf 'PASS SIGKILL leaves a durable journal and blocks unsafe retries\\n'
 printf 'PASS failed installation rolls back files, restores conflicts, and removes its partial manifest\n'
 printf 'PASS installer places scripts, hooks, documentation, and systemd units at expected paths\n'
 printf 'PASS existing administrator configuration is never overwritten\n'
