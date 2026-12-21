@@ -59,7 +59,8 @@ other users. Treat it as trusted administrator-controlled code. Storage paths ar
 directories (the defaults are `/var/lib/pacman-zfs-be` and
 `/var/log/zfs-pacman`), not their shared parents. Symlinked, untrusted-owner,
 or group/other-writable path components are rejected unless the ancestor is
-root-owned and has the sticky bit.
+root-owned and has the sticky bit, or is the root-owned, non-world-writable
+`/var/log` parent.
 
 ### ZFSBootMenu and writable recovery environments
 
