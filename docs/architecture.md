@@ -60,6 +60,6 @@ the scripts fully portable without machine-specific testing.
    configuration without overwriting an administrator's existing file.
 2. The reporter and audit executable paths must agree with the installer's
    destination layout.
-3. The periodic snapshot script can use `PACMAN_ZFS_BE_TEST_MODE=1` only for
-   unprivileged `--dry-run` execution in tests. The flag never permits an
-   unprivileged `--apply` operation.
+3. The periodic snapshot and BE retention scripts can use
+   `PACMAN_ZFS_BE_TEST_MODE=1` only for unprivileged `--dry-run` execution in
+   tests. The flag never permits an unprivileged `--apply` operation.

@@ -27,12 +27,17 @@ die() {
     exit 1
 }
 
-[[ $EUID -eq 0 ]] || die "Execute como root."
-
 case "$MODE" in
     --dry-run|--apply) ;;
     *) die "Uso: $0 {--dry-run|--apply}" ;;
 esac
+
+# The test flag permits only unprivileged dry-runs. Destructive apply mode
+# always requires root, even when the flag is set.
+if (( EUID != 0 )) &&
+   [[ "$MODE" != "--dry-run" || "${PACMAN_ZFS_BE_TEST_MODE:-0}" != "1" ]]; then
+    die "Execute como root."
+fi
 
 running_root="$(findmnt --noheadings --output SOURCE --target /)" ||
     die "Não foi possível identificar a raiz ativa."

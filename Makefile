@@ -1,6 +1,6 @@
-.PHONY: check syntax config-test retention-test periodic-dry-run-test shellcheck
+.PHONY: check syntax config-test retention-test periodic-dry-run-test be-retention-dry-run-test shellcheck
 
-check: syntax config-test retention-test periodic-dry-run-test
+check: syntax config-test retention-test periodic-dry-run-test be-retention-dry-run-test
 
 syntax:
 	@./tests/check-syntax.sh
@@ -13,6 +13,9 @@ retention-test:
 
 periodic-dry-run-test:
 	@./tests/check-periodic-dry-run.sh
+
+be-retention-dry-run-test:
+	@./tests/check-zfs-be-retention.sh
 
 shellcheck:
 	@command -v shellcheck >/dev/null 2>&1 || { echo "shellcheck is not installed" >&2; exit 127; }

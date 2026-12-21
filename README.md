@@ -56,8 +56,9 @@ regular file owned by root (when running as root) and not writable by group or
 other users. Treat it as trusted administrator-controlled code.
 
 The test suite sets `PACMAN_ZFS_BE_TEST_MODE=1` to allow non-root execution of
-mocked `--dry-run` cases for the periodic snapshot script. This flag never
-allows non-root `--apply` operations and is intended only for tests.
+mocked `--dry-run` cases for the periodic snapshot and BE retention scripts.
+This flag never allows non-root `--apply` operations and is intended only for
+tests.
 
 ## Current assumptions and limitations
 
@@ -93,7 +94,7 @@ Both timers use `Persistent=true`.
 - [ ] Move settings into a root-owned configuration file.
 - [ ] Add preflight checks for pool, dataset layout, tools, and ZFSBootMenu metadata expectations.
 - [ ] Add a safe, idempotent installer with backups and an uninstall path that preserves logs and transaction records.
-- [x] Add configuration, retention-scope, and mocked periodic dry-run tests.
+- [x] Add configuration, retention-scope, and mocked dry-run tests for periodic and BE retention.
 - [x] Add ShellCheck validation target.
 - [ ] Decide project license before publishing.
 - [ ] Test on a disposable ZFS system before tagging a release.
