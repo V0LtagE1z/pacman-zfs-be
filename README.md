@@ -55,6 +55,10 @@ The configuration is sourced as Bash by privileged scripts. It must be a
 regular file owned by root (when running as root) and not writable by group or
 other users. Treat it as trusted administrator-controlled code.
 
+The test suite sets `PACMAN_ZFS_BE_TEST_MODE=1` to allow non-root execution of
+mocked `--dry-run` cases for the periodic snapshot script. This flag never
+allows non-root `--apply` operations and is intended only for tests.
+
 ## Current assumptions and limitations
 
 This project remains specifically a Pacman/ALPM integration, not a general
@@ -64,7 +68,7 @@ Linux package-manager abstraction.
   direct child.
 - The active root dataset is expected to have `mountpoint=/` and
   `canmount=noauto`.
-- Weekly/monthly snapshots currently use `KEEP=1`; BE and post-transaction retention currently use `KEEP_BES=10` and `KEEP_POST=10`.
+- Weekly/monthly snapshots use `KEEP_WEEKLY=1` and `KEEP_MONTHLY=1` by default; BE and post-transaction retention use `KEEP_BES=10` and `KEEP_POST=10`.
 - Weekly/monthly retention is scoped to the exact active root Boot Environment dataset; snapshots on sibling BEs, descendant datasets, or manually named snapshots are not candidates.
 - The scripts snapshot the root/Boot Environment datasets; they do not automatically snapshot separately-mounted datasets such as `/home`, `/var/log`, or package caches.
 
