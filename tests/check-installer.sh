@@ -202,12 +202,12 @@ grep -Fq 'historical transaction report' "$REPORT" ||
     fail "installation backups were removed"
 
 printf 'PASS staging mode cannot bypass live-host preflight or write during dry-run\n'
-printf 'PASS installer and uninstaller refuse stale interrupted rollback state\\n'
+printf 'PASS installer and uninstaller refuse stale interrupted rollback state\n'
 printf 'PASS SIGKILL leaves a durable journal and blocks unsafe retries\\n'
 printf 'PASS failed installation rolls back files, restores conflicts, and removes its partial manifest\n'
 printf 'PASS installer places scripts, hooks, documentation, and systemd units at expected paths\n'
 printf 'PASS existing administrator configuration is never overwritten\n'
 printf 'PASS conflicting files are backed up and repeated installation is idempotent\n'
-printf 'PASS uninstaller dry-run previews actions without changing files\\n'
+printf 'PASS uninstaller dry-run previews actions without changing files\n'
 printf 'PASS uninstaller restores pre-existing files and preserves locally modified files\n'
 printf 'PASS transaction state, reports, logs, and backups survive uninstallation\n'
