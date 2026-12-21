@@ -39,12 +39,12 @@ running_root="$(findmnt --noheadings --output SOURCE --target /)" ||
 
 # Primeiro: Boot Environments automáticos.
 fs_listing="$(zfs list -H -p -r -t filesystem \
-    -o name,creation -s creation "$ROOT_PARENT")" ||
+    -o name -s creation "$ROOT_PARENT")" ||
     die "Falha ao listar Boot Environments."
 
 declare -a bes=()
 
-while IFS=$'\t' read -r name creation; do
+while IFS= read -r name; do
     [[ "$name" == "$ROOT_PARENT"/be-pacman-* ]] || continue
 
     rest="${name#"$ROOT_PARENT"/}"
