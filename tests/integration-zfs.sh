@@ -47,9 +47,10 @@ count_pre_snapshots() {
 
 cleanup_test_transaction() {
     local id="$1"
+    local root_ds="${2:-$DEFAULT_BE}"
     local clone="$ROOT_PARENT/be-pacman-$id"
-    local pre="$DEFAULT_BE@pre-pacman-$id"
-    local post="$DEFAULT_BE@post-pacman-$id"
+    local pre="$root_ds@pre-pacman-$id"
+    local post="$root_ds@post-pacman-$id"
 
     if has_object filesystem "$clone"; then
         zfs destroy -r "$clone"
@@ -380,6 +381,49 @@ printf '%s\n' '[ALPM] upgraded alpha (1.1 -> 1.2)' >> "$PACMAN_LOG"
 cleanup_test_transaction "$INTERRUPTED_ID"
 cleanup_test_transaction "$RECOVERY_ID"
 log "PASS preservação do BE stale e arquivamento de estado de transação interrompida"
+
+log "Testando ZBM_INTEGRATION=false com operações ZFS reais."
+DISABLED_ORIGIN="$ROOT_PARENT/disabled-origin"
+zfs create -o mountpoint=/ -o canmount=noauto "$DISABLED_ORIGIN"
+DISABLED_ORIGIN_PROPERTY="$(zfs get -H -o value org.zfsbootmenu:active "$DISABLED_ORIGIN")"
+[[ "$DISABLED_ORIGIN_PROPERTY" == "-" ]] ||
+    fail "fixture para ZBM desativado herdou uma propriedade ZBM inesperada"
+
+sed -i 's/^ZBM_INTEGRATION=true$/ZBM_INTEGRATION=false/' "$CONFIG"
+PACMAN_ZFS_BE_TEST_ACTIVE_ROOT="$DISABLED_ORIGIN"
+export PACMAN_ZFS_BE_TEST_ACTIVE_ROOT
+
+"$ROOT/scripts/pacman-zfs-be" pre
+DISABLED_STATE=()
+mapfile -t DISABLED_STATE < "$WORKDIR/state/current"
+[[ "${#DISABLED_STATE[@]}" -eq 3 ]] || fail "marcador inválido com ZBM_INTEGRATION=false"
+DISABLED_ID="${DISABLED_STATE[1]}"
+DISABLED_CLONE="${DISABLED_STATE[2]}"
+DISABLED_PRE="$DISABLED_ORIGIN@pre-pacman-$DISABLED_ID"
+DISABLED_POST="$DISABLED_ORIGIN@post-pacman-$DISABLED_ID"
+
+[[ "$DISABLED_CLONE" == "$ROOT_PARENT/be-pacman-$DISABLED_ID" ]] ||
+    fail "clone criado com ZBM_INTEGRATION=false não segue o padrão esperado"
+expect_present snapshot "$DISABLED_PRE"
+expect_present filesystem "$DISABLED_CLONE"
+expect_property mountpoint "$DISABLED_CLONE" "/"
+expect_property canmount "$DISABLED_CLONE" "noauto"
+
+DISABLED_PROPERTY="$(zfs get -H -o value org.zfsbootmenu:active "$DISABLED_CLONE")"
+[[ "$DISABLED_PROPERTY" == "-" ]] ||
+    fail "ZBM_INTEGRATION=false definiu inesperadamente org.zfsbootmenu:active=$DISABLED_PROPERTY"
+
+"$ROOT/scripts/pacman-zfs-package-report" pre
+"$ROOT/scripts/pacman-zfs-package-report" post
+"$ROOT/scripts/pacman-zfs-be" post
+expect_present snapshot "$DISABLED_POST"
+cleanup_test_transaction "$DISABLED_ID" "$DISABLED_ORIGIN"
+zfs destroy "$DISABLED_ORIGIN"
+
+sed -i 's/^ZBM_INTEGRATION=false$/ZBM_INTEGRATION=true/' "$CONFIG"
+PACMAN_ZFS_BE_TEST_ACTIVE_ROOT="$DEFAULT_BE"
+export PACMAN_ZFS_BE_TEST_ACTIVE_ROOT
+log "PASS clone e snapshots funcionam sem definir a propriedade de integração ZBM"
 
 log "Testando snapshots periódicos e retenção real."
 WEEKLY_OLD_1="$DEFAULT_BE@weekly-2000-W01"
