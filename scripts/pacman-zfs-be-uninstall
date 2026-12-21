@@ -100,7 +100,7 @@ latest_backup() {
     local -a matches=()
     [[ -d "$BACKUP_ROOT" ]] || return 1
     mapfile -t matches < <(
-        find "$BACKUP_ROOT" \\( -type f -o -type l \\) -path "*/$relative" -print |
+        find "$BACKUP_ROOT" \( -type f -o -type l \) -path "*/$relative" -print |
             LC_ALL=C sort -r
     )
     (( ${#matches[@]} > 0 )) || return 1
