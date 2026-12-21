@@ -30,7 +30,7 @@
 
 The following items are not claims of support for arbitrary Arch/ZFS layouts. They are follow-up validation or design decisions before broadening the project's portability:
 
-1. Exercise a non-default `ROOT_PARENT` on a disposable ZFS system and audit for any remaining machine-specific dataset assumptions.
+1. The real-ZFS integration test already exercises a non-default `ROOT_PARENT` by using the temporary pool's `$POOL/ROOT` dataset instead of the example `zroot/ROOT` path. A broader audit of remaining machine-specific dataset and path assumptions is still needed before claiming wider portability.
 2. Decide whether the current per-active-BE periodic retention model is the desired long-term policy, or whether a configurable explicit dataset set is needed.
 3. Keep the package-manager boundary explicit. The current transaction reporter is Pacman/ALPM-specific and is not reusable as-is with apt/dpkg.
 4. Validate behavior on a system without ZFSBootMenu. When integration is enabled, clones receive the supported `org.zfsbootmenu:active=on` property so they remain eligible for the menu even if `off` would otherwise be inherited.
