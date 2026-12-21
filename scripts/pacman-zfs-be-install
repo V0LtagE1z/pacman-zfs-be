@@ -1,0 +1,316 @@
+#!/usr/bin/bash
+set -Eeuo pipefail
+umask 077
+
+SOURCE_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+DEST_ROOT="/"
+DRY_RUN=0
+ENABLE_TIMERS=0
+STAGING=0
+
+log() {
+    printf '[pacman-zfs-be-install] %s\n' "$*"
+}
+
+die() {
+    log "ERRO: $*" >&2
+    exit 1
+}
+
+usage() {
+    cat <<'HELP'
+Uso: sudo ./scripts/pacman-zfs-be-install [opções]
+
+Opções:
+  --dry-run          Executa o preflight e mostra as ações, sem gravar arquivos.
+  --enable-timers    Habilita e inicia os timers semanal e mensal após instalar.
+  --root DIR         Instala em uma árvore de destino (staging), sem tocar no host.
+  -h, --help         Exibe esta ajuda.
+
+A instalação real exige root, ZFS importado e uma raiz ativa compatível com
+ROOT_PARENT. Sem --enable-timers, os timers são instalados, mas permanecem
+no estado de habilitação atual.
+HELP
+}
+
+while (($#)); do
+    case "$1" in
+        --dry-run) DRY_RUN=1 ;;
+        --enable-timers) ENABLE_TIMERS=1 ;;
+        --root)
+            (($# >= 2)) || die "--root exige um diretório."
+            DEST_ROOT="$2"
+            STAGING=1
+            shift
+            ;;
+        -h|--help) usage; exit 0 ;;
+        *) die "Opção desconhecida: $1" ;;
+    esac
+    shift
+done
+
+[[ "$DEST_ROOT" == /* ]] || die "--root precisa ser um caminho absoluto."
+[[ "$DEST_ROOT" != *$'\n'* ]] || die "Caminho de destino inválido."
+if [[ "$DEST_ROOT" != "/" ]]; then
+    mkdir -p -- "$DEST_ROOT"
+    DEST_ROOT="$(cd -- "$DEST_ROOT" && pwd -P)"
+fi
+
+if (( ENABLE_TIMERS && STAGING )); then
+    die "--enable-timers não pode ser usado com --root."
+fi
+
+if (( ! STAGING && ! DRY_RUN && EUID != 0 )); then
+    die "Execute a instalação real como root."
+fi
+
+if [[ ! -f "$SOURCE_ROOT/lib/common.sh" || -L "$SOURCE_ROOT/lib/common.sh" ]]; then
+    die "Biblioteca lib/common.sh não encontrada na árvore do projeto."
+fi
+
+# Paths below are relative to the destination root. Keep these destinations
+# aligned with the Exec= entries in hooks/ and ExecStart= entries in systemd/.
+declare -a SOURCES=(
+    "$SOURCE_ROOT/lib/common.sh"
+    "$SOURCE_ROOT/scripts/pacman-zfs-be"
+    "$SOURCE_ROOT/scripts/zfs-be-retention"
+    "$SOURCE_ROOT/scripts/zfs-periodic-snapshot"
+    "$SOURCE_ROOT/scripts/pacman-zfs-package-report"
+    "$SOURCE_ROOT/scripts/zfs-audit"
+    "$SOURCE_ROOT/scripts/pacman-zfs-be-uninstall"
+    "$SOURCE_ROOT/hooks/00-zfs-be-pre.hook"
+    "$SOURCE_ROOT/hooks/10-zfs-package-report-pre.hook"
+    "$SOURCE_ROOT/hooks/99-zfs-package-report-post.hook"
+    "$SOURCE_ROOT/hooks/zz-zfs-be-post.hook"
+    "$SOURCE_ROOT/hooks/zzzz-zfs-be-retention.hook"
+    "$SOURCE_ROOT/systemd/zfs-snapshot-weekly.service"
+    "$SOURCE_ROOT/systemd/zfs-snapshot-weekly.timer"
+    "$SOURCE_ROOT/systemd/zfs-snapshot-monthly.service"
+    "$SOURCE_ROOT/systemd/zfs-snapshot-monthly.timer"
+    "$SOURCE_ROOT/config/pacman-zfs-be.conf.example"
+)
+declare -a TARGETS=(
+    "usr/local/libexec/pacman-zfs-be-common.sh"
+    "usr/local/libexec/pacman-zfs-be"
+    "usr/local/libexec/zfs-be-retention"
+    "usr/local/libexec/zfs-periodic-snapshot"
+    "usr/local/bin/pacman-zfs-package-report"
+    "usr/local/bin/zfs-audit"
+    "usr/local/sbin/pacman-zfs-be-uninstall"
+    "usr/share/libalpm/hooks/00-zfs-be-pre.hook"
+    "usr/share/libalpm/hooks/10-zfs-package-report-pre.hook"
+    "usr/share/libalpm/hooks/99-zfs-package-report-post.hook"
+    "usr/share/libalpm/hooks/zz-zfs-be-post.hook"
+    "usr/share/libalpm/hooks/zzzz-zfs-be-retention.hook"
+    "etc/systemd/system/zfs-snapshot-weekly.service"
+    "etc/systemd/system/zfs-snapshot-weekly.timer"
+    "etc/systemd/system/zfs-snapshot-monthly.service"
+    "etc/systemd/system/zfs-snapshot-monthly.timer"
+    "usr/share/doc/pacman-zfs-be/pacman-zfs-be.conf.example"
+)
+declare -a MODES=(
+    0644 0755 0755 0755 0755 0755 0755
+    0644 0644 0644 0644 0644
+    0644 0644 0644 0644 0644
+)
+
+for source in "${SOURCES[@]}"; do
+    [[ -f "$source" && ! -L "$source" ]] || die "Arquivo de origem ausente ou inválido: $source"
+done
+
+CONFIG_PATH="$DEST_ROOT/etc/pacman-zfs-be.conf"
+CONFIG_EXAMPLE="$SOURCE_ROOT/config/pacman-zfs-be.conf.example"
+
+if [[ -e "$CONFIG_PATH" || -L "$CONFIG_PATH" ]]; then
+    [[ -f "$CONFIG_PATH" && ! -L "$CONFIG_PATH" ]] ||
+        die "A configuração existente não é um arquivo regular: $CONFIG_PATH"
+fi
+
+if (( ! STAGING )); then
+    # Validate the same configuration that the installed tools will load.
+    # Missing config is allowed here: the example is installed later.
+    # shellcheck source=lib/common.sh
+    source "$SOURCE_ROOT/lib/common.sh"
+    pacman_zfs_be_load_config || die "Configuração inválida."
+
+    for binary in "$PACMAN_BIN" "$PACMAN_CONF_BIN"; do
+        [[ -x "$binary" ]] || die "Executável configurado não encontrado: $binary"
+    done
+
+    for command_name in zfs findmnt systemctl sha256sum stat install cp cmp awk; do
+        command -v "$command_name" >/dev/null 2>&1 ||
+            die "Dependência obrigatória não encontrada: $command_name"
+    done
+
+    root_dataset="$(findmnt --noheadings --output SOURCE --target /)" ||
+        die "Não foi possível identificar o dataset montado em /."
+
+    case "$root_dataset" in
+        "$ROOT_PARENT"/*) ;;
+        *) die "A raiz ativa ($root_dataset) não pertence a ROOT_PARENT=$ROOT_PARENT." ;;
+    esac
+
+    root_leaf="${root_dataset#"$ROOT_PARENT"/}"
+    [[ -n "$root_leaf" && "$root_leaf" != */* ]] ||
+        die "A raiz ativa precisa ser um filho direto de $ROOT_PARENT."
+
+    zfs list -H -t filesystem -o name "$ROOT_PARENT" >/dev/null 2>&1 ||
+        die "Dataset ROOT_PARENT não encontrado ou indisponível: $ROOT_PARENT"
+
+    root_mountpoint="$(zfs get -H -o value mountpoint "$root_dataset")" ||
+        die "Não foi possível consultar mountpoint de $root_dataset."
+    root_canmount="$(zfs get -H -o value canmount "$root_dataset")" ||
+        die "Não foi possível consultar canmount de $root_dataset."
+
+    [[ "$root_mountpoint" == "/" ]] ||
+        die "O dataset raiz precisa ter mountpoint=/ (atual: $root_mountpoint)."
+    [[ "$root_canmount" == "noauto" ]] ||
+        die "O dataset raiz precisa ter canmount=noauto (atual: $root_canmount)."
+
+    if [[ "$ZBM_INTEGRATION" == "true" ]]; then
+        log "ZBM_INTEGRATION=true: os clones receberão org.zfsbootmenu:description."
+        log "Confirme que o ZFSBootMenu usado neste sistema reconhece essa propriedade."
+    else
+        log "Integração com ZFSBootMenu desativada na configuração."
+    fi
+fi
+
+CONTROL_DIR="$DEST_ROOT/var/lib/pacman-zfs-be/installer"
+BACKUP_ROOT="$DEST_ROOT/var/backups/pacman-zfs-be"
+MANIFEST="$CONTROL_DIR/managed-files.sha256"
+OLD_MANIFEST="$MANIFEST"
+BACKUP_DIR=""
+
+previous_hash() {
+    local relative="$1"
+    [[ -f "$OLD_MANIFEST" ]] || return 1
+    awk -v path="$relative" '$2 == path { print $1; exit }' "$OLD_MANIFEST"
+}
+
+file_hash() {
+    sha256sum -- "$1" | awk '{print $1}'
+}
+
+if (( DRY_RUN )); then
+    log "Preflight concluído. Nenhum arquivo foi alterado."
+    for i in "${!SOURCES[@]}"; do
+        printf '  %s -> /%s (modo %s)\n' "${SOURCES[$i]##*/}" "${TARGETS[$i]}" "${MODES[$i]}"
+    done
+    if [[ ! -e "$CONFIG_PATH" ]]; then
+        log "Criaria $CONFIG_PATH a partir do exemplo, sem sobrescrever configurações existentes."
+    else
+        log "Preservaria a configuração existente: $CONFIG_PATH"
+    fi
+    log "Backups de conflitos seriam guardados em $BACKUP_ROOT."
+    exit 0
+fi
+
+if [[ -e "$MANIFEST" && ( ! -f "$MANIFEST" || -L "$MANIFEST" ) ]]; then
+    die "Manifesto de instalação inválido: $MANIFEST"
+fi
+
+install -d -m 0700 -- "$CONTROL_DIR"
+install -d -m 0700 -- "$BACKUP_ROOT"
+
+needs_backup=0
+for i in "${!SOURCES[@]}"; do
+    destination="$DEST_ROOT/${TARGETS[$i]}"
+    [[ -e "$destination" || -L "$destination" ]] || continue
+    if [[ -f "$destination" && ! -L "$destination" ]] &&
+       [[ "$(file_hash "$destination")" == "$(file_hash "${SOURCES[$i]}")" ]] &&
+       [[ "$(stat -c '%a' -- "$destination")" == "$((8#${MODES[$i]}))" ]] &&
+       [[ "$(stat -c '%u' -- "$destination")" == "0" ]]; then
+        continue
+    fi
+    current_hash=""
+    if [[ -f "$destination" && ! -L "$destination" ]]; then
+        current_hash="$(file_hash "$destination")"
+    fi
+    managed_hash="$(previous_hash "${TARGETS[$i]}" || true)"
+    if [[ -z "$managed_hash" || "$current_hash" != "$managed_hash" ]]; then
+        needs_backup=1
+    fi
+done
+
+if (( needs_backup )); then
+    backup_id="$(date -u +%Y%m%dT%H%M%SZ)-$$"
+    BACKUP_DIR="$BACKUP_ROOT/$backup_id"
+    install -d -m 0700 -- "$BACKUP_DIR"
+fi
+
+temporary_manifest="$(mktemp "$CONTROL_DIR/managed-files.XXXXXX")"
+cleanup() {
+    [[ -z "$temporary_manifest" ]] || rm -f -- "$temporary_manifest"
+}
+trap cleanup EXIT
+
+for i in "${!SOURCES[@]}"; do
+    source_file="${SOURCES[$i]}"
+    relative="${TARGETS[$i]}"
+    destination="$DEST_ROOT/$relative"
+    mode="${MODES[$i]}"
+
+    if [[ -e "$destination" || -L "$destination" ]]; then
+        [[ -f "$destination" || -L "$destination" ]] ||
+            die "O destino existe e não é arquivo: $destination"
+
+        current_hash=""
+        if [[ -f "$destination" && ! -L "$destination" ]]; then
+            current_hash="$(file_hash "$destination")"
+        fi
+        expected_old="$(previous_hash "$relative" || true)"
+        same_content=0
+        if [[ -f "$destination" && ! -L "$destination" ]] &&
+           [[ "$current_hash" == "$(file_hash "$source_file")" ]] &&
+           [[ "$(stat -c '%a' -- "$destination")" == "$((8#$mode))" ]] &&
+           [[ "$(stat -c '%u' -- "$destination")" == "0" ]]; then
+            same_content=1
+        fi
+
+        if (( ! same_content )); then
+            if [[ -n "$BACKUP_DIR" ]] &&
+               { [[ -z "$expected_old" ]] || [[ "$current_hash" != "$expected_old" ]]; }; then
+                backup_path="$BACKUP_DIR/$relative"
+                install -d -m 0700 -- "$(dirname -- "$backup_path")"
+                cp -a -- "$destination" "$backup_path"
+                log "Backup criado: /$relative"
+            fi
+        fi
+    fi
+
+    install -D -m "$mode" -- "$source_file" "$destination"
+    digest="$(file_hash "$destination")"
+    printf '%s %s\n' "$digest" "$relative" >> "$temporary_manifest"
+done
+
+# The example is installed for reference. The active administrator config is
+# created only when absent and is intentionally excluded from the uninstall manifest.
+if [[ ! -e "$CONFIG_PATH" ]]; then
+    install -D -m 0644 -- "$CONFIG_EXAMPLE" "$CONFIG_PATH"
+    log "Configuração inicial criada: $CONFIG_PATH"
+else
+    log "Configuração existente preservada: $CONFIG_PATH"
+fi
+
+install -d -m 0700 -- "$CONTROL_DIR"
+chmod 0600 "$temporary_manifest"
+mv -f -- "$temporary_manifest" "$MANIFEST"
+temporary_manifest=""
+
+if (( ENABLE_TIMERS )); then
+    systemctl daemon-reload
+    systemctl enable --now zfs-snapshot-weekly.timer zfs-snapshot-monthly.timer
+else
+    systemctl daemon-reload
+fi
+
+log "Instalação concluída."
+log "Manifesto: $MANIFEST"
+if [[ -n "$BACKUP_DIR" ]]; then
+    log "Backups de arquivos preexistentes: $BACKUP_DIR"
+fi
+if (( ! ENABLE_TIMERS )); then
+    log "Timers instalados, mas não habilitados automaticamente."
+    log "Para habilitá-los: sudo systemctl enable --now zfs-snapshot-weekly.timer zfs-snapshot-monthly.timer"
+fi
+log "O desinstalador preserva configuração, estado, relatórios, snapshots e logs."
