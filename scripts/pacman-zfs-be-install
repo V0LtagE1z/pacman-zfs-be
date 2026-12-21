@@ -17,6 +17,22 @@ die() {
     exit 1
 }
 
+# Never follow a symlink in a destination's parent path. A symlink such as
+# STAGE/usr -> /usr would otherwise let --root escape the staging tree.
+assert_no_symlink_ancestors() {
+    local destination="$1" parent current component
+    local -a components=()
+    parent="$(dirname -- "$destination")"
+    current="/"
+    IFS='/' read -r -a components <<< "${parent#/}"
+    for component in "${components[@]}"; do
+        [[ -n "$component" ]] || continue
+        current="${current%/}/$component"
+        [[ ! -L "$current" ]] ||
+            die "Componente ancestral é link simbólico: $current (destino: $destination)"
+    done
+}
+
 usage() {
     cat <<'HELP'
 Uso: sudo bash ./scripts/pacman-zfs-be-install [opções]
@@ -185,6 +201,11 @@ if (( ! STAGING )); then
 
     if [[ "$ZBM_INTEGRATION" == "true" ]]; then
         log "ZBM_INTEGRATION=true: os clones receberão org.zfsbootmenu:active=on para permanecer visíveis no menu."
+        zbm_commandline="$(zfs get -H -o value org.zfsbootmenu:commandline "$root_dataset")" ||
+            die "Não foi possível consultar org.zfsbootmenu:commandline de $root_dataset."
+        if ! pacman_zfs_be_kcl_has_rw "$zbm_commandline"; then
+            log "AVISO: org.zfsbootmenu:commandline efetiva em $root_dataset não contém o argumento 'rw'. Com o hook ZFS do mkinitcpio, o BE pode iniciar em modo somente leitura. Configure 'rw' em org.zfsbootmenu:commandline no ROOT_PARENT para que os clones herdem esse argumento. O instalador não altera essa propriedade."
+        fi
     else
         log "Integração com ZFSBootMenu desativada na configuração."
     fi
@@ -205,6 +226,15 @@ MANIFEST_COMMITTED=0
 ROLLBACK_FAILED=0
 declare -a ROLLBACK_EXISTED=()
 declare -a ROLLBACK_TOUCHED=()
+
+# Validate every managed destination and all state/config paths before any
+# directory creation or file write. Leaf-file symlinks remain backup-able.
+assert_no_symlink_ancestors "$CONFIG_PATH"
+assert_no_symlink_ancestors "$CONTROL_DIR/managed-files.sha256"
+assert_no_symlink_ancestors "$BACKUP_ROOT"
+for relative in "${TARGETS[@]}"; do
+    assert_no_symlink_ancestors "$DEST_ROOT/$relative"
+done
 
 rollback_on_exit() {
     local status=$?
