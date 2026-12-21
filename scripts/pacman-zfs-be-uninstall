@@ -184,7 +184,10 @@ while read -r expected relative; do
 
     backup="$(latest_backup "$relative" || true)"
     if [[ -n "$backup" ]]; then
-        install -d -m 0755 -- "$(dirname -- "$destination")"
+        restore_parent="$(dirname -- "$destination")"
+        if [[ ! -d "$restore_parent" ]]; then
+            install -d -m 0755 -- "$restore_parent"
+        fi
         cp -a -- "$backup" "$destination"
         log "Versão anterior restaurada: /$relative"
         restored=$((restored + 1))
