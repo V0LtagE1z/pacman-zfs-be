@@ -169,7 +169,7 @@ if (( ! STAGING )); then
         [[ -x "$binary" ]] || die "Executável configurado não encontrado: $binary"
     done
 
-    for command_name in zfs findmnt systemctl sha256sum stat install cp awk sync; do
+    for command_name in zfs findmnt systemctl sha256sum stat install cp awk sync flock; do
         command -v "$command_name" >/dev/null 2>&1 ||
             die "Dependência obrigatória não encontrada: $command_name"
     done
