@@ -206,4 +206,15 @@ pacman_zfs_be_acquire_runtime_lock || fail "runtime lock could not be acquired"
 if /usr/bin/flock -n "$tmp/runtime-state/operation.lock" -c true >/dev/null 2>&1; then
     fail "runtime lock did not exclude a concurrent process"
 fi
+
+mkdir -p "$tmp/pacman"
+: > "$tmp/pacman/db.lck"
+: > "$tmp/runtime-state/current"
+pacman_zfs_be_load_config "$tmp/runtime-lock.conf" || fail "runtime lock configuration could not be reloaded"
+pacman_zfs_be_transaction_in_progress ||
+    fail "active Pacman lock and transaction marker were not detected"
+rm -f -- "$tmp/pacman/db.lck"
+pacman_zfs_be_transaction_in_progress &&
+    fail "transaction remained active after Pacman lock removal"
 printf 'PASS runtime operations use a private exclusive lock\n'
+printf 'PASS retention guard detects active Pacman transaction markers\n'
