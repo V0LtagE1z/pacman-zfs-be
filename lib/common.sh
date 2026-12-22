@@ -107,6 +107,13 @@ pacman_zfs_be_pacman_lock_active() {
     [[ -e "$PACMAN_DB_LOCK_FILE" || -L "$PACMAN_DB_LOCK_FILE" ]]
 }
 
+# A rollback BE is in the active Pacman transaction window while both the
+# Pacman database lock and the pre-transaction marker exist.
+pacman_zfs_be_transaction_in_progress() {
+    pacman_zfs_be_pacman_lock_active &&
+        [[ -e "$BE_STATE_DIR/current" || -L "$BE_STATE_DIR/current" ]]
+}
+
 # These locations are shared system directories, not private storage roots.
 # Point the configuration at a dedicated child directory instead.
 pacman_zfs_be_validate_storage_path() {
