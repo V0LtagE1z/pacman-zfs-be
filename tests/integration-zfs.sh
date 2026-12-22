@@ -106,7 +106,7 @@ trap cleanup EXIT
 [[ "$1" == "--confirm-file-vdev" && "$#" -eq 1 ]] ||
     fail "confirmação explícita obrigatória; use sudo make integration-zfs"
 
-for cmd in zfs zpool mktemp fallocate awk sort stat sha256sum grep sed head wc sleep cat cp cmp mv chmod chown date tail tr comm join find dirname rm mkdir install; do
+for cmd in zfs zpool mktemp fallocate awk sort stat sha256sum grep sed head wc sleep cat cp cmp mv chmod chown date tail tr comm join find dirname rm mkdir install flock; do
     require_command "$cmd"
 done
 REAL_ZFS="$(command -v zfs)"
@@ -200,9 +200,16 @@ export PACMAN_ZFS_BE_TEST_PACMAN_LOG="$PACMAN_LOG"
 export PACMAN_ZFS_BE_TEST_REAL_ZFS="$REAL_ZFS"
 export PATH="$BIN:$PATH"
 
-log "Testando rollback de falhas nos hooks ZFS de pré-transação."
+log "Testando rejeição de datasets raiz aninhados."
 BASE_BE_COUNT="$(count_be_datasets)"
 BASE_PRE_COUNT="$(count_pre_snapshots)"
+if PACMAN_ZFS_BE_TEST_ACTIVE_ROOT="$DEFAULT_BE/nested" "$ROOT/scripts/pacman-zfs-be" pre > "$WORKDIR/nested-root.log" 2>&1; then
+    fail "hook pre aceitou um dataset raiz aninhado"
+fi
+[[ ! -e "$WORKDIR/state/current" ]] || fail "dataset raiz aninhado deixou marcador de transação"
+[[ "$(count_be_datasets)" == "$BASE_BE_COUNT" ]] || fail "dataset raiz aninhado criou um Boot Environment"
+[[ "$(count_pre_snapshots)" == "$BASE_PRE_COUNT" ]] || fail "dataset raiz aninhado criou snapshot pre"
+log "PASS dataset raiz deve ser filho direto de ROOT_PARENT"
 
 if PACMAN_ZFS_BE_TEST_FAIL=clone "$ROOT/scripts/pacman-zfs-be" pre > "$WORKDIR/clone-failure.log" 2>&1; then
     fail "falha injetada em zfs clone não interrompeu o hook pre"
