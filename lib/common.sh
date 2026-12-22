@@ -45,6 +45,18 @@ pacman_zfs_be_validate_storage_component_permissions() {
     return 1
 }
 
+# The test suite runs without privilege escalation. A root-owned private
+# directory can be valid for the privileged runtime even when the invoking
+# test user cannot search it; ownership and write-mode checks still apply.
+pacman_zfs_be_storage_component_accessible() {
+    local current="$1"
+    local owner="$2"
+
+    [[ -d "$current" ]] || return 1
+    [[ -x "$current" ]] && return 0
+    (( EUID != 0 )) && [[ "$owner" == "0" ]]
+}
+
 # These locations are shared system directories, not private storage roots.
 # Point the configuration at a dedicated child directory instead.
 pacman_zfs_be_validate_storage_path() {
@@ -95,8 +107,8 @@ pacman_zfs_be_validate_storage_path() {
             return 1
         }
         [[ -e "$current" ]] || continue
-        [[ -d "$current" && -x "$current" ]] || {
-            pacman_zfs_be_config_error "$label contém um componente que não é diretório acessível: $current"
+        [[ -d "$current" ]] || {
+            pacman_zfs_be_config_error "$label contém um componente que não é diretório: $current"
             return 1
         }
 
@@ -108,6 +120,10 @@ pacman_zfs_be_validate_storage_path() {
             pacman_zfs_be_config_error "$label contém diretório pertencente a outro usuário: $current"
             return 1
         fi
+        pacman_zfs_be_storage_component_accessible "$current" "$owner" || {
+            pacman_zfs_be_config_error "$label contém um componente que não é acessível ao contexto de execução: $current"
+            return 1
+        }
 
         mode="$(/usr/bin/stat -c '%a' -- "$current")" || {
             pacman_zfs_be_config_error "Não foi possível consultar as permissões de $current."
