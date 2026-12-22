@@ -16,6 +16,35 @@ pacman_zfs_be_valid_absolute_path() {
        "$value" != *"/./"* && "$value" != */. ]]
 }
 
+# Validate writable ancestor permissions. /var/log is handled before the
+# generic sticky-directory exception so a world-writable sticky /var/log
+# cannot bypass the stricter logging-parent rule.
+pacman_zfs_be_validate_storage_component_permissions() {
+    local current="$1"
+    local owner="$2"
+    local mode="$3"
+    local label="$4"
+
+    if [[ "$current" == "/var/log" ]]; then
+        if [[ "$owner" == "0" ]] && (( (8#$mode & 0002) == 0 )); then
+            return 0
+        fi
+        pacman_zfs_be_config_error "$label usa /var/log, que precisa pertencer a root e não pode permitir escrita por outros."
+        return 1
+    fi
+
+    (( (8#$mode & 0022) == 0 )) && return 0
+
+    # A root-owned sticky directory prevents unprivileged users from
+    # replacing entries they do not own.
+    if [[ "$owner" == "0" ]] && (( (8#$mode & 01000) != 0 )); then
+        return 0
+    fi
+
+    pacman_zfs_be_config_error "$label atravessa diretório gravável por grupo/outros sem proteção adequada: $current"
+    return 1
+}
+
 # These locations are shared system directories, not private storage roots.
 # Point the configuration at a dedicated child directory instead.
 pacman_zfs_be_validate_storage_path() {
@@ -30,6 +59,14 @@ pacman_zfs_be_validate_storage_path() {
         /usr/local/sbin /usr/local/share /usr/sbin /usr/share
         /var /var/cache /var/lib /var/log /var/spool /var/tmp
     )
+    # These are service-owned trees, not suitable storage roots or parents.
+    local -a protected_service_paths=(
+        /var/lib/AccountsService /var/lib/NetworkManager /var/lib/bluetooth
+        /var/lib/containers /var/lib/dbus /var/lib/docker /var/lib/flatpak
+        /var/lib/gdm /var/lib/libvirt /var/lib/pacman /var/lib/sddm
+        /var/lib/sss /var/lib/systemd /var/lib/udisks2
+        /var/log/audit /var/log/journal
+    )
 
     local protected
     for protected in "${protected_paths[@]}"; do
@@ -37,6 +74,12 @@ pacman_zfs_be_validate_storage_path() {
             pacman_zfs_be_config_error "$label aponta para um diretório compartilhado do sistema: $path. Use um subdiretório dedicado."
             return 1
         }
+    done
+    for protected in "${protected_service_paths[@]}"; do
+        if [[ "$path" == "$protected" || "$path" == "$protected/"* ]]; then
+            pacman_zfs_be_config_error "$label aponta para uma árvore gerenciada por serviço do sistema: $path."
+            return 1
+        fi
     done
 
     expected_owner=0
@@ -70,22 +113,8 @@ pacman_zfs_be_validate_storage_path() {
             pacman_zfs_be_config_error "Não foi possível consultar as permissões de $current."
             return 1
         }
-        if (( (8#$mode & 0022) != 0 )); then
-            # A root-owned sticky directory prevents unprivileged users from
-            # replacing entries they do not own.
-            if [[ "$owner" == "0" ]] && (( (8#$mode & 01000) != 0 )); then
-                continue
-            fi
-            # Some distributions grant a trusted logging group write access
-            # to /var/log. Keep that parent exception narrow and never allow
-            # world-writable /var/log as a storage root or ancestor.
-            if [[ "$current" == "/var/log" && "$owner" == "0" ]] &&
-               (( (8#$mode & 0002) == 0 )); then
-                continue
-            fi
-            pacman_zfs_be_config_error "$label atravessa diretório gravável por grupo/outros sem proteção adequada: $current"
-            return 1
-        fi
+        pacman_zfs_be_validate_storage_component_permissions \
+            "$current" "$owner" "$mode" "$label" || return 1
     done
 }
 
