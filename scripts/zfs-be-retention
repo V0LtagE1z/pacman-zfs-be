@@ -39,6 +39,13 @@ if (( EUID != 0 )) &&
     die "Execute como root."
 fi
 
+pacman_zfs_be_acquire_runtime_lock || die "Não foi possível adquirir o lock de runtime."
+if [[ "$MODE" == "--apply" ]] &&
+   pacman_zfs_be_pacman_lock_active &&
+   [[ -e "$BE_STATE_DIR/current" || -L "$BE_STATE_DIR/current" ]]; then
+    die "Há uma transação Pacman em andamento; a retenção --apply só pode ser executada após o hook post."
+fi
+
 running_root="$(findmnt --noheadings --output SOURCE --target /)" ||
     die "Não foi possível identificar a raiz ativa."
 
