@@ -555,6 +555,7 @@ verify_all() {
 }
 
 [[ $EUID -eq 0 ]] || die "Execute como root."
+pacman_zfs_be_acquire_runtime_lock || die "Não foi possível adquirir o lock de runtime."
 
 case "${1:-}" in
     pre)
