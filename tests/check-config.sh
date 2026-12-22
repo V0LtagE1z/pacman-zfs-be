@@ -135,6 +135,17 @@ if pacman_zfs_be_load_config "$tmp/overlapping-storage.conf" >/dev/null 2>&1; th
     fail "overlapping BE_STATE_DIR and REPORT_BASE accepted"
 fi
 
+if (( EUID != 0 )); then
+    mkdir "$tmp/root-private"
+    chmod 000 "$tmp/root-private"
+    pacman_zfs_be_storage_component_accessible "$tmp/root-private" "0" ||
+        fail "non-root tests rejected a root-owned private runtime directory"
+    if pacman_zfs_be_storage_component_accessible "$tmp/root-private" "$EUID"; then
+        fail "non-root tests accepted an inaccessible user-owned directory"
+    fi
+    chmod 0700 "$tmp/root-private"
+fi
+
 PATH_ROOT="$tmp/path-root"
 mkdir -m 0700 "$PATH_ROOT" "$PATH_ROOT/target" "$PATH_ROOT/writable"
 ln -s "$PATH_ROOT/target" "$PATH_ROOT/symlink"
