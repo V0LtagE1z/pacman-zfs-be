@@ -40,9 +40,7 @@ if (( EUID != 0 )) &&
 fi
 
 pacman_zfs_be_acquire_runtime_lock || die "Não foi possível adquirir o lock de runtime."
-if [[ "$MODE" == "--apply" ]] &&
-   pacman_zfs_be_pacman_lock_active &&
-   [[ -e "$BE_STATE_DIR/current" || -L "$BE_STATE_DIR/current" ]]; then
+if [[ "$MODE" == "--apply" ]] && pacman_zfs_be_transaction_in_progress; then
     die "Há uma transação Pacman em andamento; a retenção --apply só pode ser executada após o hook post."
 fi
 
