@@ -104,6 +104,28 @@ if pacman_zfs_be_load_config "$tmp/shared-report.conf" >/dev/null 2>&1; then
     fail "shared /var/log directory accepted as REPORT_BASE"
 fi
 
+for protected_path in \
+    /var/lib/pacman \
+    /var/lib/pacman/local \
+    /var/lib/systemd \
+    /var/log/journal; do
+    cat > "$tmp/protected-service-path.conf" <<EOF
+BE_STATE_DIR="$protected_path"
+EOF
+    chmod 0600 "$tmp/protected-service-path.conf"
+    if pacman_zfs_be_load_config "$tmp/protected-service-path.conf" >/dev/null 2>&1; then
+        fail "service-managed storage path accepted: $protected_path"
+    fi
+done
+
+if pacman_zfs_be_validate_storage_component_permissions "/var/log" "0" "1777" "REPORT_BASE" >/dev/null 2>&1; then
+    fail "world-writable sticky /var/log ancestor accepted"
+fi
+pacman_zfs_be_validate_storage_component_permissions "/var/log" "0" "0775" "REPORT_BASE" ||
+    fail "root-owned group-writable /var/log parent rejected"
+pacman_zfs_be_validate_storage_component_permissions "/tmp" "0" "1777" "BE_STATE_DIR" ||
+    fail "root-owned sticky non-/var/log ancestor rejected"
+
 cat > "$tmp/overlapping-storage.conf" <<'EOF'
 BE_STATE_DIR="/var/lib/pacman-zfs-be/private"
 REPORT_BASE="/var/lib/pacman-zfs-be"
