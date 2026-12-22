@@ -22,6 +22,7 @@ pacman_zfs_be_load_config "$tmp/defaults.conf" || fail "default configuration re
 [[ "$KEEP_BES" == 10 && "$KEEP_POST" == 10 ]] || fail "default BE retention is incorrect"
 [[ "$KEEP_WEEKLY" == 1 && "$KEEP_MONTHLY" == 1 ]] || fail "default periodic retention is incorrect"
 [[ "$ZBM_INTEGRATION" == true ]] || fail "default ZBM_INTEGRATION is incorrect"
+[[ "$PACMAN_DB_LOCK_FILE" == "/var/lib/pacman/db.lck" ]] || fail "default PACMAN_DB_LOCK_FILE is incorrect"
 
 cat > "$tmp/valid.conf" <<'EOF'
 ROOT_PARENT="tank/ROOT"
@@ -34,6 +35,7 @@ KEEP_MONTHLY=3
 ZBM_INTEGRATION=false
 PACMAN_BIN="/opt/pacman/bin/pacman"
 PACMAN_CONF_BIN="/opt/pacman/bin/pacman-conf"
+PACMAN_DB_LOCK_FILE="/opt/pacman/var/db.lck"
 PACMAN_ZFS_PACKAGE_REPORT_BIN="/usr/local/bin/pacman-zfs-package-report"
 EOF
 chmod 0600 "$tmp/valid.conf"
@@ -44,6 +46,7 @@ pacman_zfs_be_load_config "$tmp/valid.conf" || fail "valid configuration rejecte
 [[ "$KEEP_WEEKLY" == 2 && "$KEEP_MONTHLY" == 3 ]] || fail "periodic retention overrides not loaded"
 [[ "$ZBM_INTEGRATION" == false ]] || fail "ZBM toggle not loaded"
 [[ "$PACMAN_BIN" == "/opt/pacman/bin/pacman" ]] || fail "PACMAN_BIN override not loaded"
+[[ "$PACMAN_DB_LOCK_FILE" == "/opt/pacman/var/db.lck" ]] || fail "PACMAN_DB_LOCK_FILE override not loaded"
 
 ln -s "$tmp/valid.conf" "$tmp/symlink.conf"
 if pacman_zfs_be_load_config "$tmp/symlink.conf" >/dev/null 2>&1; then
@@ -86,6 +89,14 @@ EOF
 chmod 0600 "$tmp/invalid-path.conf"
 if pacman_zfs_be_load_config "$tmp/invalid-path.conf" >/dev/null 2>&1; then
     fail "relative REPORT_BASE accepted"
+fi
+
+cat > "$tmp/invalid-pacman-lock.conf" <<'EOF'
+PACMAN_DB_LOCK_FILE="relative/db.lck"
+EOF
+chmod 0600 "$tmp/invalid-pacman-lock.conf"
+if pacman_zfs_be_load_config "$tmp/invalid-pacman-lock.conf" >/dev/null 2>&1; then
+    fail "relative PACMAN_DB_LOCK_FILE accepted"
 fi
 
 cat > "$tmp/shared-state.conf" <<'EOF'
@@ -180,3 +191,19 @@ printf 'PASS configuration defaults and overrides\n'
 printf 'PASS symlink, permissions, dataset, count, toggle, and path rejection\n'
 printf 'PASS dedicated storage paths, non-overlapping roots, and safe ancestors\n'
 printf 'PASS ZFSBootMenu rw kernel argument detection\n'
+
+cat > "$tmp/runtime-lock.conf" <<EOF
+BE_STATE_DIR="$tmp/runtime-state"
+REPORT_BASE="$tmp/runtime-reports"
+PACMAN_DB_LOCK_FILE="$tmp/pacman/db.lck"
+EOF
+chmod 0600 "$tmp/runtime-lock.conf"
+pacman_zfs_be_load_config "$tmp/runtime-lock.conf" || fail "runtime lock configuration rejected"
+pacman_zfs_be_acquire_runtime_lock || fail "runtime lock could not be acquired"
+[[ -f "$tmp/runtime-state/operation.lock" ]] || fail "runtime lock file was not created"
+[[ "$(stat -c '%a' "$tmp/runtime-state/operation.lock")" == "600" ]] ||
+    fail "runtime lock file is not private"
+if /usr/bin/flock -n "$tmp/runtime-state/operation.lock" -c true >/dev/null 2>&1; then
+    fail "runtime lock did not exclude a concurrent process"
+fi
+printf 'PASS runtime operations use a private exclusive lock\n'
