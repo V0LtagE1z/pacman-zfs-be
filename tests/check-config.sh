@@ -88,6 +88,51 @@ if pacman_zfs_be_load_config "$tmp/invalid-path.conf" >/dev/null 2>&1; then
     fail "relative REPORT_BASE accepted"
 fi
 
+cat > "$tmp/shared-state.conf" <<'EOF'
+BE_STATE_DIR="/var/lib"
+EOF
+chmod 0600 "$tmp/shared-state.conf"
+if pacman_zfs_be_load_config "$tmp/shared-state.conf" >/dev/null 2>&1; then
+    fail "shared /var/lib directory accepted as BE_STATE_DIR"
+fi
+
+cat > "$tmp/shared-report.conf" <<'EOF'
+REPORT_BASE="/var/log"
+EOF
+chmod 0600 "$tmp/shared-report.conf"
+if pacman_zfs_be_load_config "$tmp/shared-report.conf" >/dev/null 2>&1; then
+    fail "shared /var/log directory accepted as REPORT_BASE"
+fi
+
+cat > "$tmp/overlapping-storage.conf" <<'EOF'
+BE_STATE_DIR="/var/lib/pacman-zfs-be/private"
+REPORT_BASE="/var/lib/pacman-zfs-be"
+EOF
+chmod 0600 "$tmp/overlapping-storage.conf"
+if pacman_zfs_be_load_config "$tmp/overlapping-storage.conf" >/dev/null 2>&1; then
+    fail "overlapping BE_STATE_DIR and REPORT_BASE accepted"
+fi
+
+PATH_ROOT="$tmp/path-root"
+mkdir -m 0700 "$PATH_ROOT" "$PATH_ROOT/target" "$PATH_ROOT/writable"
+ln -s "$PATH_ROOT/target" "$PATH_ROOT/symlink"
+cat > "$tmp/symlink-storage.conf" <<EOF
+BE_STATE_DIR="$PATH_ROOT/symlink/state"
+EOF
+chmod 0600 "$tmp/symlink-storage.conf"
+if pacman_zfs_be_load_config "$tmp/symlink-storage.conf" >/dev/null 2>&1; then
+    fail "storage path traversing a symlink was accepted"
+fi
+
+chmod 0770 "$PATH_ROOT/writable"
+cat > "$tmp/writable-parent.conf" <<EOF
+BE_STATE_DIR="$PATH_ROOT/writable/state"
+EOF
+chmod 0600 "$tmp/writable-parent.conf"
+if pacman_zfs_be_load_config "$tmp/writable-parent.conf" >/dev/null 2>&1; then
+    fail "storage path through a group-writable directory was accepted"
+fi
+
 if ! pacman_zfs_be_kcl_has_rw "quiet rw loglevel=4"; then
     fail "standalone rw kernel argument was not recognized"
 fi
@@ -100,4 +145,5 @@ fi
 
 printf 'PASS configuration defaults and overrides\n'
 printf 'PASS symlink, permissions, dataset, count, toggle, and path rejection\n'
+printf 'PASS dedicated storage paths, non-overlapping roots, and safe ancestors\n'
 printf 'PASS ZFSBootMenu rw kernel argument detection\n'
