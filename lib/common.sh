@@ -57,6 +57,56 @@ pacman_zfs_be_storage_component_accessible() {
     (( EUID != 0 )) && [[ "$owner" == "0" ]]
 }
 
+# Serialize state/ZFS operations that must not overlap. The lock lives beside
+# the transaction marker so custom BE_STATE_DIR layouts use the same mutex.
+pacman_zfs_be_acquire_runtime_lock() {
+    local lock_file="${BE_STATE_DIR}/operation.lock"
+    local owner mode saved_umask
+
+    /usr/bin/install -d -m 0700 -- "$BE_STATE_DIR" || {
+        pacman_zfs_be_config_error "Não foi possível criar BE_STATE_DIR para o lock: $BE_STATE_DIR"
+        return 1
+    }
+
+    if [[ -e "$lock_file" || -L "$lock_file" ]]; then
+        [[ -f "$lock_file" && ! -L "$lock_file" ]] || {
+            pacman_zfs_be_config_error "Arquivo de lock não é regular ou é link simbólico: $lock_file"
+            return 1
+        }
+
+        owner="$(/usr/bin/stat -c '%u' -- "$lock_file")" || return 1
+        if [[ "$owner" != "0" && "$owner" != "$EUID" ]]; then
+            pacman_zfs_be_config_error "Arquivo de lock pertence a outro usuário: $lock_file"
+            return 1
+        fi
+
+        mode="$(/usr/bin/stat -c '%a' -- "$lock_file")" || return 1
+        if (( (8#$mode & 0022) != 0 )); then
+            pacman_zfs_be_config_error "Arquivo de lock permite escrita por grupo/outros: $lock_file"
+            return 1
+        fi
+    fi
+
+    saved_umask="$(umask)"
+    umask 077
+    if ! exec {PACMAN_ZFS_BE_LOCK_FD}> "$lock_file"; then
+        umask "$saved_umask"
+        pacman_zfs_be_config_error "Não foi possível abrir o arquivo de lock: $lock_file"
+        return 1
+    fi
+    umask "$saved_umask"
+
+    /usr/bin/chmod 0600 "$lock_file" || return 1
+    /usr/bin/flock -x "$PACMAN_ZFS_BE_LOCK_FD" || {
+        pacman_zfs_be_config_error "Não foi possível adquirir o lock de runtime: $lock_file"
+        return 1
+    }
+}
+
+pacman_zfs_be_pacman_lock_active() {
+    [[ -e "$PACMAN_DB_LOCK_FILE" || -L "$PACMAN_DB_LOCK_FILE" ]]
+}
+
 # These locations are shared system directories, not private storage roots.
 # Point the configuration at a dedicated child directory instead.
 pacman_zfs_be_validate_storage_path() {
@@ -164,6 +214,7 @@ pacman_zfs_be_load_config() {
     ZBM_INTEGRATION=true
     PACMAN_BIN="/usr/bin/pacman"
     PACMAN_CONF_BIN="/usr/bin/pacman-conf"
+    PACMAN_DB_LOCK_FILE="/var/lib/pacman/db.lck"
     PACMAN_ZFS_PACKAGE_REPORT_BIN="/usr/local/bin/pacman-zfs-package-report"
 
     if [[ -e "$config_file" || -L "$config_file" ]]; then
@@ -210,6 +261,8 @@ pacman_zfs_be_load_config() {
         { pacman_zfs_be_config_error "PACMAN_BIN deve ser um caminho absoluto."; return 1; }
     pacman_zfs_be_valid_absolute_path "$PACMAN_CONF_BIN" ||
         { pacman_zfs_be_config_error "PACMAN_CONF_BIN deve ser um caminho absoluto."; return 1; }
+    pacman_zfs_be_valid_absolute_path "$PACMAN_DB_LOCK_FILE" ||
+        { pacman_zfs_be_config_error "PACMAN_DB_LOCK_FILE deve ser um caminho absoluto."; return 1; }
     pacman_zfs_be_valid_absolute_path "$PACMAN_ZFS_PACKAGE_REPORT_BIN" ||
         { pacman_zfs_be_config_error "PACMAN_ZFS_PACKAGE_REPORT_BIN deve ser um caminho absoluto."; return 1; }
 
