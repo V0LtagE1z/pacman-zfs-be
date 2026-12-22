@@ -188,6 +188,7 @@ chmod 0700 "$BIN/findmnt" "$BIN/pacman" "$BIN/pacman-conf" "$BIN/zfs"
     printf 'ZBM_INTEGRATION=true\n'
     printf 'PACMAN_BIN="%s/pacman"\n' "$BIN"
     printf 'PACMAN_CONF_BIN="%s/pacman-conf"\n' "$BIN"
+    printf 'PACMAN_DB_LOCK_FILE="%s/pacman-db.lck"\n' "$WORKDIR"
     printf 'PACMAN_ZFS_PACKAGE_REPORT_BIN="%s/scripts/pacman-zfs-package-report"\n' "$ROOT"
 } > "$CONFIG"
 chmod 0600 "$CONFIG"
