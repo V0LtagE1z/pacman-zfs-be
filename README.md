@@ -1,10 +1,10 @@
 # pacman-zfs-be
 
-**Work in progress — installer and uninstaller are implemented on `main`; no release has been tagged.**
+**Current release: [`v0.1.0-beta.1`](https://github.com/V0LtagE1z/pacman-zfs-be/releases/tag/v0.1.0-beta.1) (pre-release).**
 
 A set of Bash utilities, ALPM hooks, and systemd timers for ZFS Boot Environment snapshots around Pacman transactions, package-change auditing, retention, and periodic snapshots.
 
-The scripts were recovered from a working CachyOS installation and then refactored around a shared, validated configuration. The `main` branch includes a staging-capable installer, a conservative uninstaller, mocked tests, and CI configuration. The test suite, opt-in real-ZFS integration test, and a real Pacman transaction with ZFSBootMenu recovery on a disposable CachyOS/ZFS VM have been exercised. The project remains a work in progress and has not been tagged as a release.
+The scripts were recovered from a working CachyOS installation and refactored around a shared, validated configuration. This first beta includes a staging-capable installer, a conservative uninstaller, mocked tests, CI, serialized runtime operations, package-change auditing, retention, and periodic snapshots. Validation includes the automated test suite, ShellCheck, the opt-in real-ZFS integration test, and a real Pacman transaction with ZFSBootMenu recovery on a disposable CachyOS/ZFS VM. This is an early beta: review the assumptions and limitations below and test on a disposable system before relying on it for important data.
 
 > **Caution:** Do not deploy this on a system whose data you cannot risk. Start with `--dry-run`, then validate the complete workflow on a disposable ZFS system. The example configuration retains `ROOT_PARENT="zroot/ROOT"`; other layouts must be configured explicitly.
 
