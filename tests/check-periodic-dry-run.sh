@@ -87,12 +87,15 @@ MOCK_ZFS
 chmod 0700 "$MOCK_BIN/findmnt" "$MOCK_BIN/zfs"
 
 CONFIG="$tmp/test.conf"
-cat > "$CONFIG" <<'TEST_CONFIG'
+cat > "$CONFIG" <<EOF
 ROOT_PARENT="tank/ROOT"
+BE_STATE_DIR="$tmp/runtime-state"
+REPORT_BASE="$tmp/runtime-reports"
+PACMAN_DB_LOCK_FILE="$tmp/pacman/db.lck"
 KEEP_WEEKLY=2
 KEEP_MONTHLY=2
 ZBM_INTEGRATION=false
-TEST_CONFIG
+EOF
 chmod 0600 "$CONFIG"
 
 ACTIVE_BE="tank/ROOT/default"
@@ -158,6 +161,31 @@ month_middle="$(date -d '2 months ago' +%Y-%m)"
 
 run_dry_run weekly "$week_oldest" "$week_middle"
 run_dry_run monthly "$month_oldest" "$month_middle"
+
+# A scheduled snapshot must not capture a root filesystem during a Pacman transaction.
+mkdir -p "$tmp/pacman"
+: > "$tmp/pacman/db.lck"
+: > "$ZFS_LOG"
+if ! locked_output="$(
+    env \
+        PATH="$MOCK_BIN:$PATH" \
+        PACMAN_ZFS_BE_CONFIG_FILE="$CONFIG" \
+        PACMAN_ZFS_BE_TEST_MODE=1 \
+        MOCK_ROOT_DATASET="$ACTIVE_BE" \
+        MOCK_KIND=weekly \
+        MOCK_OLDEST="$week_oldest" \
+        MOCK_MIDDLE="$week_middle" \
+        MOCK_ZFS_LOG="$ZFS_LOG" \
+        "$SCRIPT" weekly --dry-run 2>&1
+)"; then
+    printf '%s\n' "$locked_output" >&2
+    fail "periodic dry-run failed while Pacman lock was present"
+fi
+grep -Fq "Snapshot ignorado: há uma transação Pacman em andamento" <<< "$locked_output" ||
+    fail "periodic snapshot did not report the active Pacman lock"
+[[ ! -s "$ZFS_LOG" ]] || fail "periodic snapshot issued ZFS commands while Pacman was locked"
+rm -f -- "$tmp/pacman/db.lck"
+printf 'PASS periodic snapshots skip while Pacman holds its database lock\n'
 
 if (( EUID != 0 )); then
     if env \

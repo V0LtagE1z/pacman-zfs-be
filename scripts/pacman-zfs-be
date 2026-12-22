@@ -44,7 +44,7 @@ pre_transaction() {
         log "Marcador anterior preservado em $stale"
     fi
 
-    local root_ds id snapshot_name be_ds tmp
+    local root_ds id snapshot_name be_ds tmp root_leaf
     local mountpoint canmount
 
     root_ds="$(current_root)" ||
@@ -54,6 +54,9 @@ pre_transaction() {
         "$ROOT_PARENT"/*) ;;
         *) die "Dataset raiz inesperado: $root_ds" ;;
     esac
+    root_leaf="${root_ds#"$ROOT_PARENT"/}"
+    [[ -n "$root_leaf" && "$root_leaf" != */* ]] ||
+        die "O dataset raiz precisa ser um filho direto de $ROOT_PARENT."
 
     mountpoint="$(zfs get -H -o value mountpoint "$root_ds")"
     canmount="$(zfs get -H -o value canmount "$root_ds")"
@@ -129,12 +132,15 @@ post_transaction() {
     local root_ds="${state[0]}"
     local id="${state[1]}"
     local be_ds="${state[2]}"
-    local running_root post_snapshot
+    local running_root post_snapshot root_leaf
 
     case "$root_ds" in
         "$ROOT_PARENT"/*) ;;
         *) die "Dataset inválido no marcador." ;;
     esac
+    root_leaf="${root_ds#"$ROOT_PARENT"/}"
+    [[ -n "$root_leaf" && "$root_leaf" != */* ]] ||
+        die "Dataset no marcador não é filho direto de $ROOT_PARENT."
 
     [[ "$id" =~ ^[0-9]{8}T[0-9]{6}-[0-9]+$ ]] ||
         die "Identificador inválido no marcador."
@@ -161,6 +167,7 @@ post_transaction() {
 }
 
 [[ $EUID -eq 0 ]] || die "Execute como root."
+pacman_zfs_be_acquire_runtime_lock || die "Não foi possível adquirir o lock de runtime."
 
 case "${1:-}" in
     pre)

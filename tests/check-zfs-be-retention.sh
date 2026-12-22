@@ -104,14 +104,17 @@ MOCK_ORIGIN_001="$MOCK_ROOT_PARENT/default@pre-pacman-001"
 MOCK_ORIGIN_002="$MOCK_ROOT_PARENT/default@pre-pacman-002"
 MOCK_ORIGIN_003="$MOCK_ROOT_PARENT/default@pre-pacman-003"
 CONFIG="$tmp/test.conf"
-cat > "$CONFIG" <<'TEST_CONFIG'
+cat > "$CONFIG" <<EOF
 ROOT_PARENT="tank/ROOT"
+BE_STATE_DIR="$tmp/runtime-state"
+REPORT_BASE="$tmp/runtime-reports"
+PACMAN_DB_LOCK_FILE="$tmp/pacman/db.lck"
 KEEP_BES=2
 KEEP_POST=2
 KEEP_WEEKLY=1
 KEEP_MONTHLY=1
 ZBM_INTEGRATION=false
-TEST_CONFIG
+EOF
 chmod 0600 "$CONFIG"
 
 ZFS_LOG="$tmp/zfs.log"

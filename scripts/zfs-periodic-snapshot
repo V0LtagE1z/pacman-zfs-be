@@ -41,6 +41,12 @@ if (( EUID != 0 )) &&
     die "Execute como root."
 fi
 
+pacman_zfs_be_acquire_runtime_lock || die "Não foi possível adquirir o lock de runtime."
+if pacman_zfs_be_pacman_lock_active; then
+    log "Snapshot ignorado: há uma transação Pacman em andamento (lock: $PACMAN_DB_LOCK_FILE)."
+    exit 0
+fi
+
 case "$KIND" in
     weekly)
         tag="weekly-$(date +%G-W%V)"

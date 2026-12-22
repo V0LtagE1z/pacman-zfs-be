@@ -19,4 +19,6 @@ ZBM_INTEGRATION=true
 
 PACMAN_BIN="/usr/bin/pacman"
 PACMAN_CONF_BIN="/usr/bin/pacman-conf"
+# Set this to DBPath/db.lck if Pacman's database path is customized.
+PACMAN_DB_LOCK_FILE="/var/lib/pacman/db.lck"
 PACMAN_ZFS_PACKAGE_REPORT_BIN="/usr/local/bin/pacman-zfs-package-report"

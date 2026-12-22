@@ -6,7 +6,8 @@
 
 - a snapshot named `pre-pacman-<id>` from the active root dataset;
 - a clone named `be-pacman-<id>` under the configured root parent;
-- a root-only state marker at `/var/lib/pacman-zfs-be/current` containing the source dataset, transaction ID, and clone dataset.
+- a root-only state marker at `$BE_STATE_DIR/current` containing the source dataset, transaction ID, and clone dataset;
+- an exclusive operation lock at `$BE_STATE_DIR/operation.lock` shared by the runtime scripts.
 
 `pacman-zfs-package-report pre` reads that marker and records the package list before the transaction, Pacman log path/device/inode/byte offset, and start time. The post action captures the package list and ALPM log entries, computes additions/removals/version changes, archives manifests, writes integrity metadata, and publishes the checksum manifest last.
 
@@ -26,17 +27,56 @@
 
 `baseline` writes integrity metadata for a historical report that did not previously have a checksum. It records the current state; it cannot prove that historical files were never modified before the baseline was made.
 
-## Review items before portability work
+## Portability scope and design decisions
 
-The following items are not claims of support for arbitrary Arch/ZFS layouts. They are follow-up validation or design decisions before broadening the project's portability:
+These are explicit boundaries for the beta, not claims of support for arbitrary
+Linux/ZFS layouts.
 
-1. The real-ZFS integration test already exercises a non-default `ROOT_PARENT` by using the temporary pool's `$POOL/ROOT` dataset instead of the example `zroot/ROOT` path. A broader audit of remaining machine-specific dataset and path assumptions is still needed before claiming wider portability.
-2. Decide whether the current per-active-BE periodic retention model is the desired long-term policy, or whether a configurable explicit dataset set is needed.
-3. Keep the package-manager boundary explicit. The current transaction reporter is Pacman/ALPM-specific and is not reusable as-is with apt/dpkg.
-4. The opt-in real-ZFS integration test verifies that `ZBM_INTEGRATION=false` still creates the pre-transaction snapshot, Boot Environment clone, and post-transaction snapshot without setting `org.zfsbootmenu:active` on the clone. This validates disabling the optional property integration; it does not replace a separate boot/recovery test on a host without ZFSBootMenu. When integration is enabled, clones receive the supported `org.zfsbootmenu:active=on` property so they remain eligible for the menu even if `off` would otherwise be inherited.
-5. The pre-transaction recovery path has been exercised on a disposable CachyOS/ZFS VM: the pre-transaction BE was booted through ZFSBootMenu, verified as read-write and without the newly installed package, and the system was returned to the original BE. The opt-in real-ZFS integration test also injects failures in clone creation, ZFSBootMenu property assignment, and post-snapshot creation; verifies cleanup or retry behavior; simulates an interruption after the pre hooks but before the post hooks; and checks that replaced or truncated `pacman.log` files are reported as incomplete without attributing events to the wrong log cursor. This simulates the hook state transitions, not a real power loss or Pacman hook dispatch during an aborted transaction.
-6. Consider locking around standalone/manual invocations. Pacman itself serializes package transactions, but scripts may also be run manually.
-7. Keep logs, state files, package manifests, and per-machine snapshots out of the Git repository.
+1. **Dataset layout:** `ROOT_PARENT` is configurable. The active root BE must
+   be a direct child with `mountpoint=/` and `canmount=noauto`. The real-ZFS
+   integration test uses a temporary pool and a non-default
+   `$POOL/ROOT` parent. The package scripts reject nested active-root datasets.
+2. **Periodic retention policy:** weekly/monthly snapshots are intentionally
+   scoped to the exact active root BE dataset. This is the selected beta policy;
+   an explicit configurable dataset set is not planned for this first release.
+   Inactive BEs and separately-mounted child datasets keep their own ZFS objects
+   but are not automatically covered by this periodic scheduler.
+3. **Package-manager boundary:** the project supports Pacman/ALPM hooks only.
+   The reporter is Pacman-specific and is not reusable as-is with apt/dpkg.
+4. **ZFSBootMenu integration:** `ZBM_INTEGRATION=false` is covered by the
+   real-ZFS integration test and leaves the optional ZFSBootMenu property
+   unset. With integration enabled, clones receive the documented
+   `org.zfsbootmenu:active=on` property. Booting a recovery BE through
+   ZFSBootMenu has been validated on a disposable CachyOS/ZFS VM. Supporting
+   boot selection through other boot managers is outside the beta's tested
+   scope; disabling the property does not configure an alternative boot menu.
+5. **Failure/recovery scope:** the disposable-pool integration test injects
+   failures in clone creation, ZFSBootMenu property assignment, and
+   post-snapshot creation; verifies cleanup/retry behavior; simulates an
+   interruption between pre and post hooks; and tests pacman.log replacement
+   and truncation. The manual VM test validates an actual recovery boot.
+   These checks do not simulate a physical power loss or every possible
+   Pacman hook-abort sequence.
+6. **Concurrency:** runtime scripts use an exclusive `flock` under
+   `$BE_STATE_DIR`. Pacman hooks share it with retention and periodic
+   snapshots; periodic snapshots also skip while `PACMAN_DB_LOCK_FILE` exists.
+   The default Pacman lock path is `/var/lib/pacman/db.lck`; custom DBPath
+   layouts must configure it. This protects the supported scripts, not
+   arbitrary direct ZFS commands.
+7. **Persistent data:** logs, state files, package manifests, and per-machine
+   snapshots remain outside the Git repository. `.gitignore` excludes the
+   runtime data patterns used by the project.
+
+The source installer has a fixed Arch-style layout: configuration at
+`/etc/pacman-zfs-be.conf`, ALPM hooks under
+`/usr/share/libalpm/hooks/`, helper executables under
+`/usr/local/{libexec,bin,sbin}/`, systemd units under
+`/etc/systemd/system/`, management metadata under
+`/var/lib/pacman-zfs-be/installer/`, and backups under
+`/var/backups/pacman-zfs-be/`. `BE_STATE_DIR` and `REPORT_BASE` are
+configurable, but do not relocate these installer-managed destinations.
+Pacman log discovery uses `pacman-conf LogFile` and falls back to
+`/var/log/pacman.log` when the configured query returns no path.
 
 ## Shared configuration
 
@@ -53,12 +93,14 @@ dedicated and non-overlapping; shared system directories and known service-manag
 trees such as `/var/lib/pacman` and `/var/log/journal` are rejected. Symlinked
 ancestors are rejected. Group/other-writable ancestors are rejected unless they
 are root-owned sticky directories. `/var/log` is a stricter exception: it must
-be root-owned and not world-writable, even when sticky. It is trusted administrator
-input, not a data-only format.
+be root-owned and not world-writable, even when sticky. The Pacman database lock
+path is separately configurable through `PACMAN_DB_LOCK_FILE`.
+The configuration is trusted administrator input, not a data-only format.
 
-The original values for `ROOT_PARENT`, state locations, retention limits, and
-ZFSBootMenu integration remain the defaults. Centralization does not yet make
-the scripts fully portable without machine-specific testing.
+The recovered CachyOS values for `ROOT_PARENT`, state locations, retention
+limits, and ZFSBootMenu integration remain the defaults. Centralization makes
+these runtime values configurable but does not change the fixed installer
+layout or remove the documented ZFS/ALPM requirements.
 
 ## Installer and uninstall safety
 
@@ -126,6 +168,9 @@ cannot redirect operations outside the staging root.
 3. The periodic snapshot and BE retention scripts can use
    `PACMAN_ZFS_BE_TEST_MODE=1` only for unprivileged `--dry-run` execution in
    tests. The flag never permits an unprivileged `--apply` operation.
+4. The shared runtime lock is created at `$BE_STATE_DIR/operation.lock` with
+   root-only permissions on production systems. Uninstallation preserves the
+   state directory, including this lock file.
 
 ## Real ZFS integration test
 

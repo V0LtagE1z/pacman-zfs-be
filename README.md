@@ -35,6 +35,26 @@ The scripts were recovered from a working CachyOS installation and then refactor
 
 The two pre-transaction hooks use `AbortOnFail`. The post-transaction hooks do not.
 
+## Concurrency and locking
+
+Runtime operations that share transaction state or may modify ZFS objects use an
+exclusive advisory lock at `$BE_STATE_DIR/operation.lock`. The pre/post transaction
+hooks, package reporter, BE retention, and periodic snapshot routines share this
+lock so their critical sections cannot overlap.
+
+A periodic snapshot also checks `PACMAN_DB_LOCK_FILE` before querying ZFS. If
+Pacman is running a transaction, the timer logs that the snapshot was skipped
+and exits without creating or pruning snapshots. The default is
+`/var/lib/pacman/db.lck`; set the option to the effective `DBPath/db.lck` when
+Pacman's database path is customized. A stale Pacman lock also causes a skip:
+resolve the stale Pacman lock safely before expecting periodic snapshots to run
+again. Do not remove a lock file while Pacman is active.
+
+This is process-level coordination for the supported hooks and tools. It does
+not make arbitrary manual ZFS commands safe, and internal `pacman-zfs-be pre`
+or `post` calls should be treated as hook operations rather than general
+standalone commands.
+
 ## Configuration
 
 The scripts load `/etc/pacman-zfs-be.conf` by default. For isolated testing,
@@ -51,17 +71,30 @@ The configuration controls:
 - `ZBM_INTEGRATION`: when true, marks automatic clones with the supported
   `org.zfsbootmenu:active=on` property to keep them eligible for the ZFSBootMenu list.
 - `PACMAN_BIN` and `PACMAN_CONF_BIN`: Pacman executable paths.
-- `PACMAN_ZFS_PACKAGE_REPORT_BIN`: installed reporter path used by the audit tool.
+- `PACMAN_DB_LOCK_FILE`: Pacman's database lock path; set it to the configured
+  `DBPath/db.lck` when it differs from the default.
+- `PACMAN_ZFS_PACKAGE_REPORT_BIN`: reporter path used by the audit tool. The
+  source installer places the reporter at `/usr/local/bin/pacman-zfs-package-report`;
+  a custom path must already contain the intended executable.
 
 The configuration is sourced as Bash by privileged scripts. It must be a
 regular file owned by root (when running as root) and not writable by group or
-other users. Treat it as trusted administrator-controlled code. Storage paths are validated separately: use dedicated, non-overlapping
-directories (the defaults are `/var/lib/pacman-zfs-be` and
-`/var/log/zfs-pacman`), not shared parents or service-managed trees such as
-`/var/lib/pacman` and `/var/log/journal`. Symlinked and untrusted-owner path
-components are rejected. Group/other-writable ancestors are rejected unless
-they are root-owned sticky directories. `/var/log` is a stricter exception: it
-must be root-owned and not world-writable, even when sticky.
+other users. Treat it as trusted administrator-controlled code. Storage paths
+are validated separately: use dedicated, non-overlapping directories (the
+defaults are `/var/lib/pacman-zfs-be` and `/var/log/zfs-pacman`), not shared
+parents or service-managed trees such as `/var/lib/pacman` and
+`/var/log/journal`. Symlinked and untrusted-owner path components are
+rejected. Group/other-writable ancestors are rejected unless they are
+root-owned sticky directories. `/var/log` is a stricter exception: it must be
+root-owned and not world-writable, even when sticky.
+
+The runtime state and report locations are configurable through `BE_STATE_DIR`
+and `REPORT_BASE`. The installer's own management manifest remains at
+`/var/lib/pacman-zfs-be/installer/`, and pre-install file backups remain under
+`/var/backups/pacman-zfs-be/`; these paths are fixed and intentionally separate
+from the transaction-state configuration. The active config path
+(`/etc/pacman-zfs-be.conf`), ALPM hook destinations, systemd unit destinations,
+and executable install destinations are also fixed by the source installer.
 
 ### ZFSBootMenu and writable recovery environments
 
@@ -176,15 +209,18 @@ files manually; they are not removed automatically.
 This project remains specifically a Pacman/ALPM integration, not a general
 Linux package-manager abstraction.
 
-- The configured root dataset parent must contain the active root dataset as a
-  direct child.
+- `ROOT_PARENT` is configurable; the active root dataset must be its direct
+  child. This direct-child layout is checked by the installer and runtime hooks.
 - The active root dataset is expected to have `mountpoint=/` and
   `canmount=noauto`.
 - Weekly/monthly snapshots use `KEEP_WEEKLY=1` and `KEEP_MONTHLY=1` by default; BE and post-transaction retention use `KEEP_BES=10` and `KEEP_POST=10`.
 - Weekly/monthly retention is scoped to the exact active root Boot Environment dataset; snapshots on sibling BEs, descendant datasets, or manually named snapshots are not candidates.
 - The scripts snapshot the root/Boot Environment datasets; they do not automatically snapshot separately-mounted datasets such as `/home`, `/var/log`, or package caches.
+- Weekly/monthly retention is intentionally per active Boot Environment dataset for the beta scope. It does not maintain a configurable set of snapshots across inactive BEs or arbitrary datasets.
+- Pacman-specific integration assumes ALPM hooks and the configured Pacman executables. Other package managers are out of scope.
+- The default Pacman lock path is `/var/lib/pacman/db.lck`; custom `DBPath` installations must set `PACMAN_DB_LOCK_FILE`.
 
-These are documented observations, not promises of portability. Test on a disposable pool or VM before adapting this code to another system.
+These are explicit v0.1 beta boundaries, not promises of portability. Test on a disposable pool or VM before adapting this code to another system.
 
 ## Periodic schedule from the recovered system
 
@@ -217,7 +253,9 @@ A file-backed vdev is suitable for isolated experiments, not production storage;
 - [x] Recover the five ALPM hooks.
 - [x] Recover the four custom systemd units.
 - [x] Centralize runtime configuration and validation.
-- [ ] Review hard-coded dataset and path assumptions.
+- [x] Review hard-coded dataset and path assumptions and document the fixed install layout, configurable runtime paths, direct-child BE requirement, and Pacman-specific boundary.
+- [x] Serialize runtime ZFS operations and skip periodic snapshots while Pacman holds its database lock.
+- [x] Define per-active-BE periodic retention as the beta policy.
 - [x] Move settings into a root-owned configuration file.
 - [x] Add preflight checks for the imported pool, dataset layout, and required tools; use the documented ZFSBootMenu visibility property.
 - [x] Add a safe, idempotent installer with backups and a conservative uninstaller that preserves logs and transaction records.
