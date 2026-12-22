@@ -57,10 +57,11 @@ The configuration is sourced as Bash by privileged scripts. It must be a
 regular file owned by root (when running as root) and not writable by group or
 other users. Treat it as trusted administrator-controlled code. Storage paths are validated separately: use dedicated, non-overlapping
 directories (the defaults are `/var/lib/pacman-zfs-be` and
-`/var/log/zfs-pacman`), not their shared parents. Symlinked, untrusted-owner,
-or group/other-writable path components are rejected unless the ancestor is
-root-owned and has the sticky bit, or is the root-owned, non-world-writable
-`/var/log` parent.
+`/var/log/zfs-pacman`), not shared parents or service-managed trees such as
+`/var/lib/pacman` and `/var/log/journal`. Symlinked and untrusted-owner path
+components are rejected. Group/other-writable ancestors are rejected unless
+they are root-owned sticky directories. `/var/log` is a stricter exception: it
+must be root-owned and not world-writable, even when sticky.
 
 ### ZFSBootMenu and writable recovery environments
 
