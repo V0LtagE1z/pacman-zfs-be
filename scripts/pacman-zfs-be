@@ -76,6 +76,15 @@ pre_transaction() {
         die "O ambiente $be_ds já existe."
     fi
 
+    local -a clone_opts=(-o mountpoint=/ -o canmount=noauto)
+    if [[ "$ZBM_INTEGRATION" == "true" ]]; then
+        local commandline
+        commandline="$(pacman_zfs_be_local_property "$root_ds" org.zfsbootmenu:commandline)" ||
+            die "Não foi possível consultar org.zfsbootmenu:commandline."
+        [[ -z "$commandline" ]] ||
+            clone_opts+=(-o "org.zfsbootmenu:commandline=$commandline")
+    fi
+
     log "Criando snapshot anterior: $snapshot_name"
 
     zfs snapshot "$snapshot_name" ||
@@ -83,10 +92,7 @@ pre_transaction() {
 
     log "Criando Boot Environment: $be_ds"
 
-    if ! zfs clone \
-        -o mountpoint=/ \
-        -o canmount=noauto \
-        "$snapshot_name" "$be_ds"; then
+    if ! zfs clone "${clone_opts[@]}" "$snapshot_name" "$be_ds"; then
 
         zfs destroy "$snapshot_name" ||
             log "Não foi possível remover o snapshot incompleto."

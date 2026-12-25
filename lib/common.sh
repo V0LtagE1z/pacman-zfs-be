@@ -320,6 +320,15 @@ pacman_zfs_be_is_periodic_snapshot_for_dataset() {
 }
 
 
+# Clones inherit from the parent dataset, not from their origin, so a property
+# set only on the root dataset must be copied by hand.
+pacman_zfs_be_local_property() {
+    local source
+    source="$(zfs get -H -o source "$2" "$1")" || return 1
+    [[ "$source" == local || "$source" == received ]] || return 0
+    zfs get -H -o value "$2" "$1"
+}
+
 # ZFS initramfs hooks commonly default to a read-only root unless the
 # kernel command line contains a standalone "rw" token.
 pacman_zfs_be_kcl_has_rw() {
