@@ -189,10 +189,12 @@ fi
 assert_no_destructive_calls
 printf 'PASS BE and post-pacman retention select only the oldest excess objects\n'
 
-# Scenario 2: if the oldest BE is the currently active root, cleanup stops.
+# Scenario 2: if the oldest BE is the active root, skip it and clean the next.
 output="$(run_dry_run "$MOCK_ROOT_PARENT/be-pacman-001")"
 grep -Fq "é o ambiente atualmente em uso." <<< "$output" ||
     fail "active BE was not protected"
+grep -Fq "SIMULAÇÃO: remover $MOCK_ROOT_PARENT/be-pacman-002" <<< "$output" ||
+    fail "cleanup stopped at the active BE"
 if grep -Fq "destroy -nv $MOCK_ROOT_PARENT/be-pacman-001" "$ZFS_LOG"; then
     fail "active BE was passed to zfs destroy preview"
 fi
@@ -201,7 +203,7 @@ printf 'PASS active BE is never selected for removal\n'
 
 # Scenario 3: dependent clones block a BE before any origin deletion preview.
 output="$(run_dry_run "$ACTIVE_ROOT" "$MOCK_ROOT_PARENT/be-pacman-001")"
-grep -Fq "Limpeza interrompida: não é seguro remover $MOCK_ROOT_PARENT/be-pacman-001." <<< "$output" ||
+grep -Fq "Preservado: não é seguro remover $MOCK_ROOT_PARENT/be-pacman-001." <<< "$output" ||
     fail "dependent BE was not preserved"
 if grep -Fq "list -H -t snapshot -o name $MOCK_ORIGIN_001" "$ZFS_LOG"; then
     fail "origin snapshot was inspected after BE preview failed"

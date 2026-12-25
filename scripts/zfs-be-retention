@@ -72,8 +72,8 @@ if (( excess > 0 )); then
         (( excess > 0 )) || break
 
         if [[ "$be" == "$running_root" ]]; then
-            log "Limpeza interrompida: $be é o ambiente atualmente em uso."
-            break
+            log "Preservado: $be é o ambiente atualmente em uso."
+            continue
         fi
 
         origin="$(zfs get -H -o value origin "$be")" ||
@@ -81,9 +81,9 @@ if (( excess > 0 )); then
 
         # O modo dry-run verifica dependências antes de qualquer remoção.
         if ! preview="$(zfs destroy -nv "$be" 2>&1)"; then
-            log "Limpeza interrompida: não é seguro remover $be."
+            log "Preservado: não é seguro remover $be."
             log "$preview"
-            break
+            continue
         fi
 
         if [[ "$MODE" == "--dry-run" ]]; then
@@ -91,8 +91,8 @@ if (( excess > 0 )); then
             printf '%s\n' "$preview"
         else
             if ! zfs destroy -v "$be"; then
-                log "Falha ao remover $be. Interrompendo limpeza."
-                break
+                log "Falha ao remover $be; preservando."
+                continue
             fi
 
             log "Ambiente removido: $be"
@@ -144,16 +144,16 @@ if (( excess > 0 )); then
         (( excess > 0 )) || break
 
         if ! zfs destroy -n "$snap" >/dev/null 2>&1; then
-            log "Limpeza interrompida: snapshot protegido ou com dependências: $snap"
-            break
+            log "Preservado: snapshot protegido ou com dependências: $snap"
+            continue
         fi
 
         if [[ "$MODE" == "--dry-run" ]]; then
             log "SIMULAÇÃO: remover $snap"
         else
             if ! zfs destroy "$snap"; then
-                log "Falha ao remover $snap. Interrompendo limpeza."
-                break
+                log "Falha ao remover $snap; preservando."
+                continue
             fi
 
             log "Snapshot removido: $snap"
