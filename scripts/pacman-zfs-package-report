@@ -211,6 +211,12 @@ write_checksum_manifest() {
 
 preserve_incomplete() {
     [[ -e "$PENDING" || -e "$BEFORE" ]] || return 0
+    # Interrupted between the two renames in pre_transaction: keep the orphan.
+    if [[ -e "$BEFORE" && ! -e "$PENDING" ]]; then
+        mv -- "$BEFORE" "$BEFORE.orphan.$(date -u +%Y%m%dT%H%M%S)-$$"
+        log "Manifesto órfão de uma transação interrompida foi preservado."
+        return 0
+    fi
     [[ -r "$PENDING" ]] || die "Existe manifesto anterior sem metadados pendentes; intervenção manual necessária."
 
     local -a old_meta=()

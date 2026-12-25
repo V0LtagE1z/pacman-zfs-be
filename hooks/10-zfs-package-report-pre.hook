@@ -10,4 +10,3 @@ Description = Salvando manifesto e auditoria dos pacotes...
 When = PreTransaction
 Depends = bash
 Exec = /usr/local/bin/pacman-zfs-package-report pre
-AbortOnFail
