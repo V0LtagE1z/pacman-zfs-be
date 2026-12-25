@@ -181,6 +181,13 @@ host filesystem:
 bash ./scripts/pacman-zfs-be-install --root /tmp/pacman-zfs-be-root
 ```
 
+## Boot-time lock cleanup
+
+`/etc/tmpfiles.d/pacman-zfs-be.conf` removes `/var/lib/pacman/db.lck` at boot,
+because rollback BEs are snapshotted while Pacman holds that lock. Edit it if
+you use a custom `DBPath`. On uninstall, a kept hook whose program was removed
+is renamed to `*.hook.disabled`.
+
 ## Uninstallation
 
 The installer places a standalone uninstaller at

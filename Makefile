@@ -1,6 +1,6 @@
-.PHONY: check syntax config-test retention-test periodic-dry-run-test be-retention-dry-run-test installer-test shellcheck integration-zfs
+.PHONY: check syntax config-test retention-test periodic-dry-run-test be-retention-dry-run-test installer-test audit-fixes-test shellcheck integration-zfs
 
-check: syntax config-test retention-test periodic-dry-run-test be-retention-dry-run-test installer-test
+check: syntax config-test retention-test periodic-dry-run-test be-retention-dry-run-test installer-test audit-fixes-test
 
 syntax:
 	@./tests/check-syntax.sh
@@ -16,6 +16,9 @@ periodic-dry-run-test:
 
 be-retention-dry-run-test:
 	@./tests/check-zfs-be-retention.sh
+
+audit-fixes-test:
+	@bash ./tests/check-audit-fixes.sh
 
 installer-test:
 	@bash ./tests/check-installer.sh

@@ -119,6 +119,7 @@ declare -a SOURCES=(
     "$SOURCE_ROOT/systemd/zfs-snapshot-monthly.service"
     "$SOURCE_ROOT/systemd/zfs-snapshot-monthly.timer"
     "$SOURCE_ROOT/config/pacman-zfs-be.conf.example"
+    "$SOURCE_ROOT/tmpfiles/pacman-zfs-be.conf"
 )
 declare -a TARGETS=(
     "usr/local/libexec/pacman-zfs-be-common.sh"
@@ -138,11 +139,13 @@ declare -a TARGETS=(
     "etc/systemd/system/zfs-snapshot-monthly.service"
     "etc/systemd/system/zfs-snapshot-monthly.timer"
     "usr/share/doc/pacman-zfs-be/pacman-zfs-be.conf.example"
+    "etc/tmpfiles.d/pacman-zfs-be.conf"
 )
 declare -a MODES=(
     0644 0755 0755 0755 0755 0755 0755
     0644 0644 0644 0644 0644
     0644 0644 0644 0644 0644
+    0644
 )
 
 for source in "${SOURCES[@]}"; do
