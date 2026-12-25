@@ -241,6 +241,18 @@ while read -r expected relative; do
     fi
 done < "$MANIFEST"
 
+# A hook left behind (edited or restored) whose program is gone would make
+# Pacman abort every transaction. Pacman only reads *.hook, so rename it.
+if (( ! DRY_RUN )); then
+    for hook in "$DEST_ROOT"/usr/share/libalpm/hooks/{00-zfs-be-pre,10-zfs-package-report-pre,99-zfs-package-report-post,zz-zfs-be-post,zzzz-zfs-be-retention}.hook; do
+        [[ -f "$hook" ]] || continue
+        program="$(awk '$1 == "Exec" { print $3; exit }' "$hook")"
+        [[ -z "$program" || -x "$DEST_ROOT$program" ]] && continue
+        mv -f -- "$hook" "$hook.disabled"
+        log "Hook desativado (programa ausente): $hook.disabled"
+    done
+fi
+
 if (( DRY_RUN )); then
     log "Simulação concluída: $removed arquivo(s) seriam removidos, $restored restaurado(s), $preserved preservado(s). Nenhum arquivo foi alterado."
     exit 0
