@@ -20,7 +20,6 @@ unset _PZB_SCRIPT_DIR
 BASE="$REPORT_BASE"
 REPORTS="$BASE/transactions"
 MANIFESTS="$BASE/manifests"
-REPORTER="$PACMAN_ZFS_PACKAGE_REPORT_BIN"
 
 log() {
     printf '[zfs-audit] %s\n' "$*"
@@ -39,18 +38,8 @@ require_root() {
     [[ $EUID -eq 0 ]] || die "Execute com sudo: sudo zfs-audit $*"
 }
 
-require_reporter() {
-    [[ -x "$REPORTER" ]] || die "Programa de auditoria não encontrado ou não executável: $REPORTER"
-}
-
 require_dirs() {
     [[ -d "$REPORTS" && -d "$MANIFESTS" ]] || die "Diretórios da auditoria não encontrados em $BASE."
-}
-
-metadata_value() {
-    local key="$1" file="$2"
-    [[ -f "$file" ]] || return 0
-    /usr/bin/awk -F= -v key="$key" '$1 == key { sub(/^[^=]*=/, ""); print; exit }' "$file"
 }
 
 collect_ids() {
@@ -71,49 +60,17 @@ collect_ids() {
 }
 
 status_for() {
-    local id="$1" verify="$2"
-    local checksum="$REPORTS/${id}.sha256"
-    local integrity="$REPORTS/${id}.integrity"
-    local incomplete="$REPORTS/${id}.incompleta.txt"
-
-    if [[ "$verify" == "yes" && -f "$checksum" ]]; then
-        if "$REPORTER" verify "$id" >/dev/null 2>&1; then
-            printf 'VALIDA'
-        else
-            printf 'FALHA'
-        fi
-    elif [[ -f "$incomplete" ]]; then
+    local id="$1"
+    if [[ -f "$REPORTS/${id}.incompleta.txt" ]]; then
         printf 'INCOMPLETA'
-    elif [[ -f "$checksum" && -f "$integrity" ]]; then
-        printf 'SELADA'
-    elif [[ -e "$checksum" || -e "$integrity" ]]; then
-        printf 'PARCIAL'
     elif [[ -f "$REPORTS/${id}.txt" ]]; then
-        printf 'SEM HASH'
+        printf 'CONCLUIDA'
     else
-        printf 'ARTEFATOS'
+        printf 'PARCIAL'
     fi
-}
-
-scope_for() {
-    local id="$1" scope
-    scope="$(metadata_value scope "$REPORTS/${id}.integrity")"
-    case "$scope" in
-        complete) printf 'completa' ;;
-        legacy-report-only) printf 'histórica' ;;
-        "") printf '—' ;;
-        *) printf '%s' "$scope" ;;
-    esac
 }
 
 list_transactions() {
-    local verify="no" id status scope
-    if [[ "${1:-}" == "--verify" ]]; then
-        verify="yes"
-    elif [[ -n "${1:-}" ]]; then
-        die "Uso: zfs-audit list [--verify]"
-    fi
-
     require_dirs
     local -a ids=()
     mapfile -t ids < <(collect_ids)
@@ -123,19 +80,11 @@ list_transactions() {
         return 0
     fi
 
-    printf '%-23s %-12s %-12s\n' 'ID' 'ESTADO' 'ESCOPO'
-    printf '%-23s %-12s %-12s\n' '-----------------------' '------------' '------------'
+    local id
+    printf '%-23s %s\n' 'ID' 'ESTADO'
     for id in "${ids[@]}"; do
-        status="$(status_for "$id" "$verify")"
-        scope="$(scope_for "$id")"
-        printf '%-23s %-12s %-12s\n' "$id" "$status" "$scope"
+        printf '%-23s %s\n' "$id" "$(status_for "$id")"
     done
-
-    if [[ "$verify" == "yes" ]]; then
-        printf '\nLegenda: VALIDA = checksums conferidos; FALHA = verificação falhou.\n'
-    else
-        printf '\nLegenda: SELADA = checksum presente (não verificado nesta listagem); use --verify para validar.\n'
-    fi
 }
 
 show_artifacts() {
@@ -145,8 +94,6 @@ show_artifacts() {
         "$REPORTS/${id}.alpm.log"
         "$MANIFESTS/${id}.before"
         "$MANIFESTS/${id}.after"
-        "$REPORTS/${id}.integrity"
-        "$REPORTS/${id}.sha256"
         "$REPORTS/${id}.incompleta.txt"
         "$REPORTS/${id}.incompleta.meta"
         "$MANIFESTS/${id}.incompleta.before"
@@ -173,26 +120,11 @@ show_transaction() {
     local id="${1:-}"
     valid_id "$id" || die "Uso: zfs-audit show <ID válido>"
     require_dirs
-    require_reporter
-
     local report="$REPORTS/${id}.txt"
     local incomplete="$REPORTS/${id}.incompleta.txt"
-    local integrity="$REPORTS/${id}.integrity"
-    local checksum="$REPORTS/${id}.sha256"
-    local scope status
 
     if [[ -f "$report" ]]; then
-        if [[ -f "$checksum" ]]; then
-            if "$REPORTER" verify "$id"; then
-                status="VALIDA"
-            else
-                status="FALHA NA VERIFICAÇÃO"
-            fi
-        else
-            status="SEM CHECKSUM FINAL"
-        fi
-        scope="$(scope_for "$id")"
-        printf '\nTransação: %s\nEstado da integridade: %s\nEscopo: %s\n' "$id" "$status" "$scope"
+        printf '\nTransação: %s\n' "$id"
         printf '\n===== RELATÓRIO =====\n'
         /usr/bin/cat -- "$report"
 
@@ -221,33 +153,6 @@ show_transaction() {
 
     printf '\n===== ARQUIVOS ASSOCIADOS =====\n'
     show_artifacts "$id"
-
-    if [[ -f "$integrity" && ! -f "$checksum" ]]; then
-        printf '\nATENÇÃO: há metadados de integridade, mas falta o checksum final.\n'
-    fi
-}
-
-verify_transactions() {
-    require_reporter
-    case "${1:---all}" in
-        --all)
-            [[ -z "${2:-}" ]] || die "Uso: zfs-audit verify [--all|<ID>]"
-            "$REPORTER" verify --all
-            ;;
-        *)
-            valid_id "$1" || die "Uso: zfs-audit verify [--all|<ID>]"
-            [[ -z "${2:-}" ]] || die "Uso: zfs-audit verify [--all|<ID>]"
-            "$REPORTER" verify "$1"
-            ;;
-    esac
-}
-
-create_baseline() {
-    local id="${1:-}"
-    valid_id "$id" || die "Uso: zfs-audit baseline <ID válido>"
-    [[ -z "${2:-}" ]] || die "Uso: zfs-audit baseline <ID>"
-    require_reporter
-    "$REPORTER" baseline "$id"
 }
 
 usage() {
@@ -255,23 +160,17 @@ usage() {
 Uso: zfs-audit <comando> [argumentos]
 
 Comandos:
-  list [--verify]     Lista as transações. --verify confere cada checksum.
-  show <ID>           Exibe o relatório, integridade e estado dos objetos ZFS.
+  list                Lista as transações.
+  show <ID>           Exibe o relatório e o estado dos objetos ZFS.
   files <ID>          Lista os arquivos associados e suas permissões/tamanhos.
-  verify [ID|--all]   Verifica uma transação ou todas (padrão: --all).
-  baseline <ID>       Cria baseline para um relatório histórico ainda não selado.
   help                Exibe esta ajuda.
 
 Exemplos:
   sudo zfs-audit list
-  sudo zfs-audit list --verify
   sudo zfs-audit show 20261211T053751-22439
   sudo zfs-audit files 20261211T053751-22439
-  sudo zfs-audit verify --all
-  sudo zfs-audit verify 20261211T053751-22439
 
-A consulta é somente leitura. O comando baseline é a única operação que
-cria arquivos de integridade; não há comando para apagar registros.
+A consulta é somente leitura.
 HELP
 }
 
@@ -285,8 +184,8 @@ require_root "$*"
 
 case "$1" in
     list)
-        shift
-        list_transactions "${1:-}"
+        [[ $# -eq 1 ]] || die "Uso: zfs-audit list"
+        list_transactions
         ;;
     show)
         [[ $# -eq 2 ]] || die "Uso: zfs-audit show <ID>"
@@ -297,14 +196,6 @@ case "$1" in
         valid_id "$2" || die "ID inválido: $2"
         require_dirs
         show_artifacts "$2"
-        ;;
-    verify)
-        shift
-        verify_transactions "${1:---all}" "${2:-}"
-        ;;
-    baseline)
-        [[ $# -eq 2 ]] || die "Uso: zfs-audit baseline <ID>"
-        create_baseline "$2"
         ;;
     *)
         usage >&2

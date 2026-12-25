@@ -73,142 +73,6 @@ metadata_value() {
     /usr/bin/awk -F= -v key="$key" '$1 == key { sub(/^[^=]*=/, ""); print; exit }' "$file"
 }
 
-expected_integrity_paths() {
-    local id="$1" scope="$2"
-    case "$scope" in
-        complete)
-            printf '%s\n' \
-                "transactions/${id}.txt" \
-                "transactions/${id}.alpm.log" \
-                "manifests/${id}.before" \
-                "manifests/${id}.after" \
-                "transactions/${id}.integrity"
-            ;;
-        legacy-report-only)
-            printf '%s\n' \
-                "transactions/${id}.txt" \
-                "transactions/${id}.integrity"
-            ;;
-        *)
-            return 1
-            ;;
-    esac
-}
-
-verify_transaction() {
-    local id="$1"
-    local metadata="$REPORTS/${id}.integrity"
-    local checksums="$REPORTS/${id}.sha256"
-
-    valid_id "$id" || {
-        log "ID inválido: $id"
-        return 1
-    }
-    [[ -f "$metadata" && -f "$checksums" ]] || {
-        log "INCOMPLETA: faltam arquivos de integridade para $id."
-        return 1
-    }
-
-    [[ "$(metadata_value format "$metadata")" == "1" ]] || {
-        log "INTEGRIDADE INVÁLIDA: formato desconhecido em $id."
-        return 1
-    }
-    [[ "$(metadata_value id "$metadata")" == "$id" ]] || {
-        log "INTEGRIDADE INVÁLIDA: ID divergente em $id."
-        return 1
-    }
-
-    local scope artifact_count expected_count
-    scope="$(metadata_value scope "$metadata")"
-    artifact_count="$(metadata_value artifact_count "$metadata")"
-
-    local -a expected_paths=() checksum_lines=()
-    mapfile -t expected_paths < <(expected_integrity_paths "$id" "$scope") || {
-        log "INTEGRIDADE INVÁLIDA: escopo desconhecido em $id."
-        return 1
-    }
-    expected_count="${#expected_paths[@]}"
-    (( expected_count > 0 )) || return 1
-
-    if [[ "$scope" == "complete" && "$artifact_count" != "4" ]] ||
-       [[ "$scope" == "legacy-report-only" && "$artifact_count" != "1" ]]; then
-        log "INTEGRIDADE INVÁLIDA: quantidade de artefatos divergente em $id."
-        return 1
-    fi
-
-    mapfile -t checksum_lines < "$checksums"
-    (( ${#checksum_lines[@]} == expected_count )) || {
-        log "INTEGRIDADE INVÁLIDA: número de checksums incorreto em $id."
-        return 1
-    }
-
-    local line hash path
-    local -A seen=()
-    for line in "${checksum_lines[@]}"; do
-        [[ ${#line} -ge 67 ]] || {
-            log "INTEGRIDADE INVÁLIDA: linha de checksum malformada em $id."
-            return 1
-        }
-        hash="${line:0:64}"
-        [[ "$hash" =~ ^[0-9a-f]{64}$ && "${line:64:2}" == "  " ]] || {
-            log "INTEGRIDADE INVÁLIDA: hash malformado em $id."
-            return 1
-        }
-        path="${line:66}"
-
-        local allowed=0 expected
-        for expected in "${expected_paths[@]}"; do
-            if [[ "$path" == "$expected" ]]; then
-                allowed=1
-                break
-            fi
-        done
-        (( allowed == 1 )) || {
-            log "INTEGRIDADE INVÁLIDA: caminho inesperado em $id: $path"
-            return 1
-        }
-        [[ -z "${seen[$path]:-}" ]] || {
-            log "INTEGRIDADE INVÁLIDA: caminho duplicado em $id: $path"
-            return 1
-        }
-        seen["$path"]=1
-    done
-
-    for path in "${expected_paths[@]}"; do
-        [[ -n "${seen[$path]:-}" ]] || {
-            log "INTEGRIDADE INVÁLIDA: checksum ausente para $path"
-            return 1
-        }
-    done
-
-    if ! (cd "$BASE" && /usr/bin/sha256sum --check --strict --quiet "transactions/${id}.sha256"); then
-        log "FALHA DE INTEGRIDADE: um ou mais arquivos da transação $id foram alterados ou estão ausentes."
-        return 1
-    fi
-
-    log "OK: todos os arquivos cobertos pela integridade de $id conferem (escopo: $scope)."
-    return 0
-}
-
-write_checksum_manifest() {
-    local id="$1" scope="$2" output="$3"
-    local -a paths=()
-    mapfile -t paths < <(expected_integrity_paths "$id" "$scope") ||
-        die "Escopo de integridade inválido: $scope"
-
-    : > "$output"
-    local rel hash
-    for rel in "${paths[@]}"; do
-        [[ -f "$BASE/$rel" ]] || die "Arquivo necessário à integridade ausente: $BASE/$rel"
-        hash="$(/usr/bin/sha256sum -- "$BASE/$rel")"
-        hash="${hash%% *}"
-        [[ "$hash" =~ ^[0-9a-f]{64}$ ]] || die "Não foi possível calcular SHA-256 de $rel"
-        printf '%s  %s\n' "$hash" "$rel" >> "$output"
-    done
-    /usr/bin/chown root:root "$output"
-    /usr/bin/chmod 0640 "$output"
-}
-
 preserve_incomplete() {
     [[ -e "$PENDING" || -e "$BEFORE" ]] || return 0
     # Interrupted between the two renames in pre_transaction: keep the orphan.
@@ -224,10 +88,8 @@ preserve_incomplete() {
     local old_id="${old_meta[0]:-}"
     valid_id "$old_id" || die "Estado pendente sem identificador válido."
 
-    # O checksum publicado por último é o marcador de conclusão.
-    if [[ -f "$REPORTS/${old_id}.sha256" ]]; then
-        verify_transaction "$old_id" >/dev/null ||
-            die "A transação anterior $old_id possui checksum, mas não passou na verificação. Estado preservado."
+    # O relatório é publicado por último: se existe, a transação terminou.
+    if [[ -f "$REPORTS/${old_id}.txt" ]]; then
         rm -f -- "$BEFORE" "$PENDING"
         log "Estado residual da transação já concluída $old_id removido."
         return 0
@@ -239,18 +101,12 @@ preserve_incomplete() {
     local incomplete_tmp
     incomplete_tmp="$(mktemp "$REPORTS/.${old_id}.incompleta.txt.XXXXXX")"
     {
-        echo "Transação sem registro de integridade publicado."
+        echo "Transação sem relatório publicado."
         echo "ID: $old_id"
         echo "Detecção: $(date --iso-8601=seconds)"
-        echo "O relatório ou algum artefato pode ter sido publicado antes da interrupção."
-        [[ -f "$REPORTS/${old_id}.txt" ]] && echo "Relatório: presente."
         [[ -f "$REPORTS/${old_id}.alpm.log" ]] && echo "Log ALPM: presente."
         [[ -f "$MANIFESTS/${old_id}.before" ]] && echo "Manifesto anterior arquivado: presente."
         [[ -f "$MANIFESTS/${old_id}.after" ]] && echo "Manifesto posterior arquivado: presente."
-        [[ -f "$REPORTS/${old_id}.integrity" ]] && echo "Metadados de integridade: presentes, mas sem checksum final válido."
-        if [[ -f "$BEFORE" ]]; then
-            echo "SHA256 do manifesto anterior temporário: $(/usr/bin/sha256sum "$BEFORE" | awk '{print $1}')"
-        fi
     } > "$incomplete_tmp"
     /usr/bin/chown root:root "$incomplete_tmp"
     /usr/bin/chmod 0640 "$incomplete_tmp"
@@ -282,8 +138,7 @@ pre_transaction() {
     local id="$BE_ID"
     preserve_incomplete
 
-    [[ ! -e "$REPORTS/${id}.txt" && ! -e "$REPORTS/${id}.sha256" &&
-       ! -e "$REPORTS/${id}.integrity" && ! -e "$MANIFESTS/${id}.before" &&
+    [[ ! -e "$REPORTS/${id}.txt" && ! -e "$MANIFESTS/${id}.before" &&
        ! -e "$MANIFESTS/${id}.after" ]] ||
         die "Já existem artefatos para a transação $id."
 
@@ -333,21 +188,17 @@ post_transaction() {
     local ops_archive="$REPORTS/${id}.alpm.log"
     local before_archive="$MANIFESTS/${id}.before"
     local after_archive="$MANIFESTS/${id}.after"
-    local integrity_archive="$REPORTS/${id}.integrity"
-    local checksums_archive="$REPORTS/${id}.sha256"
 
     [[ ! -e "$report" && ! -e "$ops_archive" && ! -e "$before_archive" &&
-       ! -e "$after_archive" && ! -e "$integrity_archive" && ! -e "$checksums_archive" ]] ||
+       ! -e "$after_archive" ]] ||
         die "Já existem arquivos para a transação $id."
 
     # Todos os temporários ficam no mesmo diretório dos destinos para que mv seja atômico.
-    local after_tmp before_tmp ops_tmp report_tmp integrity_tmp checksums_tmp
+    local after_tmp before_tmp ops_tmp report_tmp
     after_tmp="$(mktemp "$MANIFESTS/.${id}.after.XXXXXX")"
     before_tmp="$(mktemp "$MANIFESTS/.${id}.before.XXXXXX")"
     ops_tmp="$(mktemp "$REPORTS/.${id}.alpm.log.XXXXXX")"
     report_tmp="$(mktemp "$REPORTS/.${id}.txt.XXXXXX")"
-    integrity_tmp="$(mktemp "$REPORTS/.${id}.integrity.XXXXXX")"
-    checksums_tmp="$(mktemp "$REPORTS/.${id}.sha256.XXXXXX")"
 
     get_packages > "$after_tmp"
     /usr/bin/cp -- "$BEFORE" "$before_tmp"
@@ -369,12 +220,9 @@ post_transaction() {
             /usr/bin/awk '/\[ALPM\] (installed|upgraded|downgraded|reinstalled|removed) /' > "$ops_tmp"
     fi
 
-    local before_count after_count before_hash after_hash ops_hash
+    local before_count after_count
     before_count="$(wc -l < "$BEFORE" | tr -d ' ')"
     after_count="$(wc -l < "$after_tmp" | tr -d ' ')"
-    before_hash="$(/usr/bin/sha256sum "$BEFORE" | awk '{print $1}')"
-    after_hash="$(/usr/bin/sha256sum "$after_tmp" | awk '{print $1}')"
-    ops_hash="$(/usr/bin/sha256sum "$ops_tmp" | awk '{print $1}')"
 
     {
         echo "============================================================"
@@ -437,127 +285,30 @@ post_transaction() {
         echo "--------------------- MANIFESTOS ---------------------------"
         echo "Pacotes antes: $before_count"
         echo "Pacotes depois: $after_count"
-        echo "SHA256 antes: $before_hash"
-        echo "SHA256 depois: $after_hash"
-        echo "SHA256 ALPM: $ops_hash"
         echo
-        echo "Integridade: SHA-256 externo registrado em ${id}.sha256"
         echo "Arquivos associados:"
         echo "  $report"
         echo "  $ops_archive"
         echo "  $before_archive"
         echo "  $after_archive"
-        echo "  $integrity_archive"
-        echo "  $checksums_archive"
         echo
         echo "============================================================"
     } > "$report_tmp"
 
     # Padroniza propriedade e permissões dos artefatos arquivados.
-    /usr/bin/chown root:root "$before_tmp" "$after_tmp" "$ops_tmp" "$report_tmp" "$integrity_tmp" "$checksums_tmp"
-    /usr/bin/chmod 0640 "$before_tmp" "$after_tmp" "$ops_tmp" "$report_tmp" "$integrity_tmp" "$checksums_tmp"
+    /usr/bin/chown root:root "$before_tmp" "$after_tmp" "$ops_tmp" "$report_tmp"
+    /usr/bin/chmod 0640 "$before_tmp" "$after_tmp" "$ops_tmp" "$report_tmp"
 
-    # Publica os dados primeiro; o .sha256 será o marcador de conclusão e será publicado por último.
+    # O relatório é publicado por último e marca a conclusão.
     mv -- "$before_tmp" "$before_archive"
     mv -- "$after_tmp" "$after_archive"
     mv -- "$ops_tmp" "$ops_archive"
     mv -- "$report_tmp" "$report"
 
-    {
-        echo "format=1"
-        echo "id=$id"
-        echo "created_at=$(date --iso-8601=seconds)"
-        echo "provenance=transaction-time"
-        echo "scope=complete"
-        echo "artifact_count=4"
-    } > "$integrity_tmp"
-    /usr/bin/chown root:root "$integrity_tmp"
-    /usr/bin/chmod 0640 "$integrity_tmp"
-    mv -- "$integrity_tmp" "$integrity_archive"
-
-    write_checksum_manifest "$id" complete "$checksums_tmp"
-    mv -- "$checksums_tmp" "$checksums_archive"
-
-    verify_transaction "$id" >/dev/null || die "A verificação pós-publicação falhou para $id. Estado temporário preservado."
     rm -f -- "$BEFORE" "$PENDING"
 
     log "Relatório concluído: $report"
-    log "Integridade SHA-256 publicada: $checksums_archive"
     log "ID compartilhado com os snapshots: $id"
-}
-
-baseline_transaction() {
-    local id="$1"
-    valid_id "$id" || die "ID inválido: $id"
-    ensure_directories
-
-    local report="$REPORTS/${id}.txt"
-    local ops="$REPORTS/${id}.alpm.log"
-    local before="$MANIFESTS/${id}.before"
-    local after="$MANIFESTS/${id}.after"
-    local metadata="$REPORTS/${id}.integrity"
-    local checksums="$REPORTS/${id}.sha256"
-
-    [[ -f "$report" ]] || die "Relatório não encontrado: $report"
-    [[ ! -e "$checksums" ]] || die "A integridade já foi inicializada para $id; verifique-a antes de qualquer alteração."
-    # Se houver .integrity sem .sha256, a inicialização anterior foi interrompida; o .sha256 é o commit final.
-
-    local scope
-    if [[ -f "$ops" && -f "$before" && -f "$after" ]]; then
-        scope="complete"
-    elif [[ ! -e "$ops" && ! -e "$before" && ! -e "$after" ]]; then
-        scope="legacy-report-only"
-    else
-        die "Conjunto parcial de artefatos para $id. Não vou classificá-lo automaticamente."
-    fi
-
-    local metadata_tmp checksums_tmp
-    metadata_tmp="$(mktemp "$REPORTS/.${id}.integrity.XXXXXX")"
-    checksums_tmp="$(mktemp "$REPORTS/.${id}.sha256.XXXXXX")"
-
-    local artifact_count=4
-    [[ "$scope" == "legacy-report-only" ]] && artifact_count=1
-
-    {
-        echo "format=1"
-        echo "id=$id"
-        echo "created_at=$(date --iso-8601=seconds)"
-        echo "provenance=baseline-current-state"
-        echo "scope=$scope"
-        echo "artifact_count=$artifact_count"
-        echo "notice=Hashes representam os arquivos existentes no momento desta inicializacao; nao comprovam integridade anterior."
-    } > "$metadata_tmp"
-
-    # Harmoniza somente permissões e proprietário; não altera o conteúdo dos arquivos históricos.
-    local -a existing=("$report")
-    [[ -f "$ops" ]] && existing+=("$ops")
-    [[ -f "$before" ]] && existing+=("$before")
-    [[ -f "$after" ]] && existing+=("$after")
-    /usr/bin/chown root:root "${existing[@]}" "$metadata_tmp"
-    /usr/bin/chmod 0640 "${existing[@]}" "$metadata_tmp"
-
-    mv -- "$metadata_tmp" "$metadata"
-    write_checksum_manifest "$id" "$scope" "$checksums_tmp"
-    mv -- "$checksums_tmp" "$checksums"
-
-    verify_transaction "$id" || die "Falha ao verificar o baseline de $id."
-    log "Baseline criado para $id. Isso registra o estado atual, não prova ausência de alterações anteriores."
-}
-
-verify_all() {
-    local found=0 failed=0 filename id
-    while IFS= read -r filename; do
-        [[ -n "$filename" ]] || continue
-        id="${filename%.sha256}"
-        found=$((found + 1))
-        if ! verify_transaction "$id"; then
-            failed=$((failed + 1))
-        fi
-    done < <(/usr/bin/find "$REPORTS" -maxdepth 1 -type f -name '*.sha256' -printf '%f\n' | LC_ALL=C sort)
-
-    (( found > 0 )) || die "Nenhum registro de integridade encontrado em $REPORTS."
-    log "Verificação geral: $((found - failed))/$found transações válidas."
-    (( failed == 0 ))
 }
 
 [[ $EUID -eq 0 ]] || die "Execute como root."
@@ -570,20 +321,7 @@ case "${1:-}" in
     post)
         post_transaction
         ;;
-    verify)
-        if [[ "${2:-}" == "--all" ]]; then
-            verify_all || die "Uma ou mais transações falharam na verificação."
-        elif [[ -n "${2:-}" && -z "${3:-}" ]]; then
-            verify_transaction "$2" || die "Verificação de $2 falhou."
-        else
-            die "Uso: $0 verify <ID|--all>"
-        fi
-        ;;
-    baseline)
-        [[ -n "${2:-}" && -z "${3:-}" ]] || die "Uso: $0 baseline <ID>"
-        baseline_transaction "$2"
-        ;;
     *)
-        die "Uso: $0 {pre|post|verify <ID|--all>|baseline <ID>}"
+        die "Uso: $0 {pre|post}"
         ;;
 esac

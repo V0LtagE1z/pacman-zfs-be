@@ -13,10 +13,10 @@ The scripts were recovered from a working CachyOS installation and refactored ar
 | Component | Purpose |
 |---|---|
 | `scripts/pacman-zfs-be` | Creates a pre-transaction snapshot and a clone used as a pre-update Boot Environment; creates the post-transaction snapshot. |
-| `scripts/pacman-zfs-package-report` | Captures package manifests, ALPM log events, package/version differences, and SHA-256 integrity metadata. |
+| `scripts/pacman-zfs-package-report` | Captures package manifests, ALPM log events, and package/version differences. |
 | `scripts/zfs-be-retention` | Removes old automatically-created BEs and post-transaction snapshots, with dry-run and apply modes. |
 | `scripts/zfs-periodic-snapshot` | Creates weekly/monthly snapshots and prunes older matching snapshots. |
-| `scripts/zfs-audit` | Lists and displays transaction records, checks integrity, and reports whether associated ZFS objects still exist. |
+| `scripts/zfs-audit` | Lists and displays transaction records and reports whether associated ZFS objects still exist. |
 | `scripts/pacman-zfs-be-install` | Performs host preflight and installs scripts, hooks, and systemd units with backups and a managed-file manifest. |
 | `scripts/pacman-zfs-be-uninstall` | Removes unchanged managed files, restores previous files, and preserves runtime data. |
 | `lib/common.sh` | Loads and validates shared configuration for all scripts. |
@@ -29,7 +29,7 @@ The scripts were recovered from a working CachyOS installation and refactored ar
 1. `00-zfs-be-pre.hook`: create the pre-transaction Boot Environment.
 2. `10-zfs-package-report-pre.hook`: save the package manifest and Pacman log cursor.
 3. Pacman performs the transaction.
-4. `99-zfs-package-report-post.hook`: write the package-change report and checksums.
+4. `99-zfs-package-report-post.hook`: write the package-change report.
 5. `zz-zfs-be-post.hook`: create the post-transaction snapshot.
 6. `zzzz-zfs-be-retention.hook`: apply BE and post-snapshot retention.
 

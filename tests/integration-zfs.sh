@@ -294,13 +294,12 @@ grep -Fq '  - obsolete 3.0' "$REPORT" || fail "pacote removido não apareceu no 
 grep -Fq '  ~ alpha: 1.0 -> 1.1' "$REPORT" || fail "versão alterada não apareceu no relatório"
 grep -Fq '[ALPM] upgraded alpha' "$OPS" || fail "eventos ALPM não foram capturados"
 if grep -Fq 'preexisting-fixture' "$OPS"; then fail "cursor ALPM incluiu evento anterior à transação"; fi
-"$ROOT/scripts/zfs-audit" verify "$TRANSACTION_ID"
 AUDIT_OUTPUT="$("$ROOT/scripts/zfs-audit" show "$TRANSACTION_ID" 2>&1)" || {
     printf '%s\n' "$AUDIT_OUTPUT" >&2
     fail "zfs-audit show falhou"
 }
-grep -Fq 'Estado da integridade: VALIDA' <<< "$AUDIT_OUTPUT" || fail "auditoria não confirmou integridade"
-log "PASS transação, propriedade ZBM, relatório ALPM e auditoria íntegra"
+grep -Fq "Transação: $TRANSACTION_ID" <<< "$AUDIT_OUTPUT" || fail "auditoria não exibiu a transação"
+log "PASS transação, propriedade ZBM, relatório ALPM e auditoria"
 log "PASS falha do hook post preserva o marcador e permite repetição"
 
 run_log_discontinuity_test() {
@@ -340,7 +339,6 @@ run_log_discontinuity_test() {
     grep -Fq 'Estado da captura: INCOMPLETO: arquivo rotacionado, substituído ou truncado.' "$report" ||
         fail "o relatório não sinalizou log $mode como incompleto"
     [[ ! -s "$ops" ]] || fail "eventos ALPM foram associados incorretamente após $mode"
-    "$ROOT/scripts/zfs-audit" verify "$id"
     "$ROOT/scripts/pacman-zfs-be" post
     cleanup_test_transaction "$id"
     log "PASS detecção de log $mode sem atribuir eventos ao cursor incorreto"
@@ -385,7 +383,6 @@ printf '%s\n' 'alpha 1.2' 'beta 2.0' 'newpkg 0.1' > "$PACKAGES"
 printf '%s\n' '[ALPM] upgraded alpha (1.1 -> 1.2)' >> "$PACMAN_LOG"
 "$ROOT/scripts/pacman-zfs-package-report" post
 "$ROOT/scripts/pacman-zfs-be" post
-"$ROOT/scripts/zfs-audit" verify "$RECOVERY_ID"
 cleanup_test_transaction "$INTERRUPTED_ID"
 cleanup_test_transaction "$RECOVERY_ID"
 log "PASS preservação do BE stale e arquivamento de estado de transação interrompida"
@@ -506,7 +503,7 @@ FINAL_AUDIT="$("$ROOT/scripts/zfs-audit" show "$TRANSACTION_ID" 2>&1)" || {
     printf '%s\n' "$FINAL_AUDIT" >&2
     fail "auditoria final falhou após retenção"
 }
-grep -Fq 'Estado da integridade: VALIDA' <<< "$FINAL_AUDIT" || fail "integridade falhou após retenção"
+grep -Fq "Transação: $TRANSACTION_ID" <<< "$FINAL_AUDIT" || fail "auditoria perdeu a transação após retenção"
 zpool status -x "$POOL" >/dev/null || fail "pool temporário não está saudável"
 log "PASS retenção de BEs/snapshots, proteção do BE ativo e dependência de clone"
 log "Todos os testes passaram; o pool será removido pelo cleanup."

@@ -9,7 +9,7 @@
 - a root-only state marker at `$BE_STATE_DIR/current` containing the source dataset, transaction ID, and clone dataset;
 - an exclusive operation lock at `$BE_STATE_DIR/operation.lock` shared by the runtime scripts.
 
-`pacman-zfs-package-report pre` reads that marker and records the package list before the transaction, Pacman log path/device/inode/byte offset, and start time. The post action captures the package list and ALPM log entries, computes additions/removals/version changes, archives manifests, writes integrity metadata, and publishes the checksum manifest last.
+`pacman-zfs-package-report pre` reads that marker and records the package list before the transaction, Pacman log path/device/inode/byte offset, and start time. The post action captures the package list and ALPM log entries, computes additions/removals/version changes, archives manifests, and publishes the report last as the completion marker.
 
 `pacman-zfs-be post` creates `post-pacman-<id>` on the original root dataset and removes the current marker.
 
@@ -19,13 +19,9 @@
 
 ## Audit commands
 
-- `zfs-audit list [--verify]`
+- `zfs-audit list`
 - `zfs-audit show <ID>`
 - `zfs-audit files <ID>`
-- `zfs-audit verify [ID|--all]`
-- `zfs-audit baseline <ID>`
-
-`baseline` writes integrity metadata for a historical report that did not previously have a checksum. It records the current state; it cannot prove that historical files were never modified before the baseline was made.
 
 ## Portability scope and design decisions
 
@@ -33,7 +29,9 @@ These are explicit boundaries for the beta, not claims of support for arbitrary
 Linux/ZFS layouts.
 
 1. **Dataset layout:** `ROOT_PARENT` is configurable. The active root BE must
-   be a direct child with `mountpoint=/` and `canmount=noauto`. The real-ZFS
+   be a direct child with `mountpoint=/` and `canmount=noauto`. The installer
+   also requires `/usr`, the Pacman `DBPath`, and (with ZFSBootMenu) `/boot` on
+   that same dataset. The real-ZFS
    integration test uses a temporary pool and a non-default
    `$POOL/ROOT` parent. The package scripts reject nested active-root datasets.
 2. **Periodic retention policy:** weekly/monthly snapshots are intentionally
