@@ -329,6 +329,20 @@ pacman_zfs_be_local_property() {
     zfs get -H -o value "$2" "$1"
 }
 
+# A BE clones only the root dataset: paths on another filesystem are not rolled back.
+pacman_zfs_be_check_layout() {
+    local root_ds="$1" path source
+    shift
+    for path in "$@"; do
+        source="$(findmnt --noheadings --output SOURCE --target "$path")" || return 1
+        [[ "$source" == "$root_ds" ]] || {
+            printf '[pacman-zfs-be] ERRO: %s está em %s, fora da raiz %s; o rollback ficaria inconsistente.\n' \
+                "$path" "$source" "$root_ds" >&2
+            return 1
+        }
+    done
+}
+
 # ZFS initramfs hooks commonly default to a read-only root unless the
 # kernel command line contains a standalone "rw" token.
 pacman_zfs_be_kcl_has_rw() {

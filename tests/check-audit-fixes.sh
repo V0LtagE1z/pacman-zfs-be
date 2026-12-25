@@ -27,4 +27,9 @@ MOCK_SOURCE='inherited from a'
 # 5: the audit report never aborts a transaction.
 ! grep -q AbortOnFail "$ROOT/hooks/10-zfs-package-report-pre.hook" || fail "report hook aborts"
 
+# 6: a path outside the root dataset is rejected.
+findmnt() { [[ "${!#}" == /usr ]] && echo tank/usr || echo tank/root; }
+pacman_zfs_be_check_layout tank/root /boot || fail "valid layout rejected"
+! pacman_zfs_be_check_layout tank/root /usr 2>/dev/null || fail "separate /usr accepted"
+
 printf 'PASS audit fixes\n'
