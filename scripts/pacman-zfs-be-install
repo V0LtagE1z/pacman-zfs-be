@@ -202,11 +202,7 @@ if (( ! STAGING )); then
     [[ "$root_canmount" == "noauto" ]] ||
         die "O dataset raiz precisa ter canmount=noauto (atual: $root_canmount)."
 
-    db_path="$("$PACMAN_CONF_BIN" DBPath)" || die "Não foi possível consultar DBPath."
-    layout_paths=(/usr "$db_path")
-    # ZFSBootMenu loads the kernel from the BE itself.
-    [[ "$ZBM_INTEGRATION" != "true" ]] || layout_paths+=(/boot)
-    pacman_zfs_be_check_layout "$root_dataset" "${layout_paths[@]}" ||
+    pacman_zfs_be_check_layout "$root_dataset" ||
         die "Layout de datasets não suportado."
 
     if [[ "$ZBM_INTEGRATION" == "true" ]]; then

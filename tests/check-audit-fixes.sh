@@ -29,7 +29,10 @@ MOCK_SOURCE='inherited from a'
 
 # 6: a path outside the root dataset is rejected.
 findmnt() { [[ "${!#}" == /usr ]] && echo tank/usr || echo tank/root; }
-pacman_zfs_be_check_layout tank/root /boot || fail "valid layout rejected"
-! pacman_zfs_be_check_layout tank/root /usr 2>/dev/null || fail "separate /usr accepted"
+conf() { echo /var/lib/pacman/; }
+PACMAN_CONF_BIN=conf ZBM_INTEGRATION=true
+! pacman_zfs_be_check_layout tank/root 2>/dev/null || fail "separate /usr accepted"
+findmnt() { echo tank/root; }
+pacman_zfs_be_check_layout tank/root || fail "valid layout rejected"
 
 printf 'PASS audit fixes\n'

@@ -331,12 +331,15 @@ pacman_zfs_be_local_property() {
 
 # A BE clones only the root dataset: paths on another filesystem are not rolled back.
 pacman_zfs_be_check_layout() {
-    local root_ds="$1" path source
-    shift
-    for path in "$@"; do
+    local root_ds="$1" path source db_path
+    db_path="$("$PACMAN_CONF_BIN" DBPath)" || return 1
+    local -a paths=(/usr "$db_path")
+    # ZFSBootMenu loads the kernel from the BE itself.
+    [[ "$ZBM_INTEGRATION" != "true" ]] || paths+=(/boot)
+    for path in "${paths[@]}"; do
         source="$(findmnt --noheadings --output SOURCE --target "$path")" || return 1
         [[ "$source" == "$root_ds" ]] || {
-            printf '[pacman-zfs-be] ERRO: %s está em %s, fora da raiz %s; o rollback ficaria inconsistente.\n' \
+            printf '[pacman-zfs-be] %s está em %s, fora da raiz %s; o rollback ficaria inconsistente.\n' \
                 "$path" "$source" "$root_ds" >&2
             return 1
         }

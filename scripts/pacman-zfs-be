@@ -76,6 +76,10 @@ pre_transaction() {
         die "O ambiente $be_ds já existe."
     fi
 
+    # Only warn: aborting here would also block the update that fixes the system.
+    pacman_zfs_be_check_layout "$root_ds" ||
+        log "AVISO: o Boot Environment desta transação NÃO é um rollback completo." >&2
+
     local -a clone_opts=(-o mountpoint=/ -o canmount=noauto)
     if [[ "$ZBM_INTEGRATION" == "true" ]]; then
         local commandline
